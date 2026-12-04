@@ -115,6 +115,8 @@ def test_connect_uses_saved_credentials_and_verifies_before_activation(monkeypat
     ("read robot arm joints", "arm_read"), ("move so-arm to target", "arm"),
     ("打开摄像头", "camera"), ("network sharing", "network"),
     ("连接 SSH", "ssh"), ("read lidar sensor", "radar"), ("build my project", "free"),
+    ("帮我在 Jetson 上一键部署 YOLO 环境", "yolo"),
+    ("deploy yolo on jetson", "yolo"), ("配置 YOLOv8 + TensorRT 推理", "yolo"),
 ])
 def test_task_routes(text, expected):
     assert match_task(text) == expected
@@ -141,7 +143,8 @@ def test_invalid_readings_are_rejected(values):
 def test_new_skill_copies_and_bilingual_placeholders_match():
     from string import Formatter
     root = Path(__file__).resolve().parents[1]
-    for slug in ("developtool-device", "jetson-pc-wired-share", "soarm-control"):
+    for slug in ("developtool-device", "jetson-pc-wired-share", "soarm-control",
+                 "deploy-yolo-env", "deploy-yolov8-env", "deploy-yolo26-env"):
         copies = [
             (root / base / agent / slug / marker).read_text(encoding="utf-8")
             for base in ("skills", "seeed_jetson_develop/skills")
