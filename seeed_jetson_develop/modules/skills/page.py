@@ -61,6 +61,14 @@ from seeed_jetson_develop.gui.theme import (
 from dataclasses import dataclass, field as _field
 from typing import Optional as _Optional
 
+def _pick_desc(desc: str, desc_en: str = "") -> str:
+    """Return the description matching the current UI language.
+    Skills may carry a Chinese `description` plus an English `description_en`;
+    use the English one when the UI is not Chinese."""
+    if desc_en and get_language() != "zh-CN":
+        return desc_en
+    return desc
+
 @dataclass
 class SkillGroup:
     id:            str
@@ -70,6 +78,7 @@ class SkillGroup:
     duration_hint: str
     verified:      bool
     risk:          str
+    desc_en:       str = ""
     wiki_url:      str = ""
     builtin:       _Optional[Skill] = None          # Featured built-in (no file install)
     variants:      dict = _field(default_factory=dict)  # source -> Skill
@@ -82,7 +91,7 @@ def _group_skills(skills: list) -> list:
         category_key = normalize_category(s.category)
         if s.id not in groups:
             groups[s.id] = SkillGroup(
-                id=s.id, name=s.name, desc=s.desc,
+                id=s.id, name=s.name, desc=s.desc, desc_en=s.desc_en,
                 category=category_key, duration_hint=s.duration_hint,
                 verified=s.verified, risk=s.risk,
                 wiki_url=s.wiki_url,
@@ -91,6 +100,8 @@ def _group_skills(skills: list) -> list:
         # Prefer source with wiki_url.
         if s.wiki_url and not g.wiki_url:
             g.wiki_url = s.wiki_url
+        if s.desc_en and not g.desc_en:
+            g.desc_en = s.desc_en
         if s.source == "builtin":
             g.builtin = s
         else:
@@ -217,7 +228,44 @@ class _InstallThread(QThread):
             if sftp_client is not None:
                 sftp_client.close()
 
-        self.done.emit(True, _t("skills.install.done.ok", name=self._skill.name, dest=dest))
+        # ── Auto-deploy: if the skill ships a one-click deploy script, run it ──
+        # so "install" means "installed AND deployed". The deploy log streams
+        # into the same dialog; the user only clicks Install once.
+        deploy_ok = True
+        try:
+            rc, deploy_list = runner.run(
+                f"ls {dest}/scripts/deploy_*.sh 2>/dev/null || true", timeout=10)
+            deploy_sh = ""
+            for line in (deploy_list or "").splitlines():
+                line = line.strip()
+                if line.endswith(".sh") and os.path.basename(line).startswith("deploy"):
+                    deploy_sh = line
+                    break
+            if deploy_sh:
+                self.log.emit(_t("skills.install.auto.start", script=deploy_sh))
+                rc, _out = runner.run(
+                    f"chmod +x {deploy_sh} 2>/dev/null; bash {deploy_sh}",
+                    timeout=7200,
+                    on_output=self.log.emit,
+                    should_cancel=lambda: self._cancel,
+                )
+                deploy_ok = rc == 0
+                if deploy_ok:
+                    self.log.emit(_t("skills.install.auto.ok"))
+                else:
+                    self.log.emit(_t("skills.install.auto.fail", rc=rc))
+        except Exception as e:
+            self.log.emit(f"[auto-deploy] error: {e}")
+            deploy_ok = False
+
+        if self._cancel:
+            self.done.emit(False, "Cancelled")
+            return
+
+        if deploy_ok:
+            self.done.emit(True, _t("skills.install.done.deployed", name=self._skill.name, dest=dest))
+        else:
+            self.done.emit(False, _t("skills.install.done.upload_ok_deploy_failed", name=self._skill.name, dest=dest))
 
 
 # Install dialog
@@ -282,7 +330,7 @@ class _InstallDialog(QDialog):
         title_row.addWidget(src_badge)
         lay.addLayout(title_row)
 
-        lay.addWidget(_lbl(skill.desc, 12, C_TEXT2, wrap=True))
+        lay.addWidget(_lbl(_pick_desc(skill.desc, skill.desc_en), 12, C_TEXT2, wrap=True))
 
         # File list
         skill_dir = Path(skill.md_path).parent if skill.md_path else None
@@ -449,7 +497,7 @@ class _DocDialog(QDialog):
         lay.setSpacing(16)
 
         lay.addWidget(_lbl(skill.name, 16, C_TEXT, bold=True))
-        lay.addWidget(_lbl(skill.desc, 12, C_TEXT2, wrap=True))
+        lay.addWidget(_lbl(_pick_desc(skill.desc, skill.desc_en), 12, C_TEXT2, wrap=True))
 
         from pathlib import Path
         md_text = ""
@@ -1887,7 +1935,7 @@ class SkillsPage(PageBase):
         top_row.addWidget(dur_lbl)
 
         outer.addLayout(top_row)
-        outer.addWidget(_lbl(group.desc, 11, C_TEXT2, wrap=True))
+        outer.addWidget(_lbl(_pick_desc(group.desc, group.desc_en), 11, C_TEXT2, wrap=True))
 
         btn_line = QHBoxLayout()
         btn_line.setSpacing(6)
