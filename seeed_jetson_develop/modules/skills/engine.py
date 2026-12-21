@@ -99,6 +99,7 @@ class Skill:
     wiki_url:      str  = ""          # Seeed Wiki page URL
     triggers:      list[str] = field(default_factory=list)  # natural-language trigger phrases
     examples:      list[str] = field(default_factory=list)  # example user prompts
+    desc_en:       str  = ""          # English description (frontmatter `description_en`), used when UI is English
 
 
 # slug -> Seeed Wiki URL mapping.
@@ -127,6 +128,9 @@ _WIKI_URL_MAP: dict[str, str] = {
     "yolov5-object-detection":      "https://wiki.seeedstudio.com/YOLOv8-TRT-Jetson/",
     "yolov11-depth-distance":       "https://wiki.seeedstudio.com/yolov11_with_depth_camera/",
     "yolov26_jetson":               "https://wiki.seeedstudio.com/ai_roboticsyolov26_dual_camera_system/",
+    "deploy-yolo-env":              "https://wiki.seeedstudio.com/YOLOv8-TRT-Jetson/",
+    "deploy-yolov8-env":            "https://wiki.seeedstudio.com/YOLOv8-TRT-Jetson/",
+    "deploy-yolo26-env":            "https://wiki.seeedstudio.com/YOLOv8-TRT-Jetson/",
     "zero-shot-detection":          "https://wiki.seeedstudio.com/run_zero_shot_detection_on_recomputer/",
     "run-vlm":                      "https://wiki.seeedstudio.com/run_vlm_on_recomputer/",
     "vlm-warehouse-guard":          "https://wiki.seeedstudio.com/vlm/",
@@ -230,6 +234,7 @@ def _parse_skill_md(md_file: Path, slug: str, source: str = "openclaw", fast: bo
             text = md_file.read_text(encoding="utf-8", errors="replace")
 
         name, desc = slug, ""
+        desc_en = ""
         triggers: list[str] = []
         examples: list[str] = []
         # frontmatter
@@ -244,6 +249,8 @@ def _parse_skill_md(md_file: Path, slug: str, source: str = "openclaw", fast: bo
                         name = str(fm["name"]).strip()
                     if "description" in fm:
                         desc = str(fm["description"]).strip()[:120]
+                    if "description_en" in fm:
+                        desc_en = str(fm["description_en"]).strip()[:120]
                     triggers = fm.get("triggers") or []
                     examples = fm.get("examples") or []
                 except Exception:
@@ -253,6 +260,8 @@ def _parse_skill_md(md_file: Path, slug: str, source: str = "openclaw", fast: bo
                             name = line.split(":", 1)[1].strip()
                         elif line.startswith("description:"):
                             desc = line.split(":", 1)[1].strip()[:120]
+                        elif line.startswith("description_en:"):
+                            desc_en = line.split(":", 1)[1].strip()[:120]
 
         # Extract bash code blocks as commands (skipped in fast mode).
         cmds: list[str] = []
@@ -290,7 +299,7 @@ def _parse_skill_md(md_file: Path, slug: str, source: str = "openclaw", fast: bo
         else:
             cat = CATEGORY_REFERENCE
         return Skill(
-            id=slug, name=name, desc=desc or f"{slug} skill",
+            id=slug, name=name, desc=desc or f"{slug} skill", desc_en=desc_en,
             category=cat, commands=cmds[:15],
             duration_hint="—", verified=False,
             source=source, md_path=str(md_file),

@@ -4,6 +4,13 @@
 
 ### 新功能
 
+- **feat(skills): 内置 YOLO 一键部署技能三件套 `deploy-yolo-env` / `deploy-yolov8-env` / `deploy-yolo26-env`（YOLO11 / YOLOv8 / YOLO26 三选一）**
+  - 三棵 skills 树（repo `skills/` 与包内 `seeed_jetson_develop/skills/`，openclaw/claude/codex 三变体）同步合入 NVIDIA 风格的一键部署技能：JetPack 6.0+（L4T 36.x）版本门禁 → conda 环境 + GPU torch/torchvision + ultralytics + 系统 TensorRT（复用已验证的 `install_ultralytics.sh`，并加 `PIP_MIRROR` 环境变量覆盖以支持 `--mirror`）→ 相机 udev 权限 → 模型下载与 TensorRT `.engine` 导出 → 自动校验，全程幂等可重跑；含 `references/`（部署指南 + JetPack 兼容矩阵）。SKILL.md 仅含一条 `bash "$SKILL/scripts/deploy_yolo.sh" ...` 命令，支持 GUI/Skills 一键执行。
+  - **三个变体卡片共享同一套已验证脚本**：`deploy_yolo.sh` 按技能目录名自动推断默认模型族（`*v8*`→`yolov8`、`*26*`→`yolo26`、其余→`yolo11`），用户选哪个卡片装哪个版本，零参数；yolo26 变体在安装器内自动 clone `bleaaach/yolov26_jetson` 并拷贝权重。三个技能共用 `ultralytics` conda 环境与 `~/ultralytics_data` 模型目录，换家族只需下载新权重/引擎，增量幂等。
+  - `task_context.py` 新增 `yolo` 任务路由（关键词 `yolo/yolov8/yolov11/yolov26/目标检测` → `deploy-yolo-env`，设备上下文 skill 优先）；`engine.py` 补充三个技能的 wiki 链接。
+  - **技能描述双语化**：`Skill`/`SkillGroup` 新增 `desc_en`（frontmatter `description_en`），技能中心卡片/详情/文档按当前 UI 语言显示（英文 UI 下不再显示中文小字）。
+  - 测试：新增 `tests/test_deploy_yolo_skill.py`（六副本一致 / 引擎加载与前值 / 变体加载与家族推断 / 路由解析），`test_agent_device_runtime.py` 补 `yolo` 路由用例并把三个新 slug 纳入副本一致性校验。
+
 - **feat(bootstrap): 新 Ubuntu 启动时自动安装 Python 与 GUI 系统依赖**
   - `python run_v2.py` 缺 PyQt6、qtpy 及其他运行依赖时自动用当前解释器的 pip 安装；没有 pip 时先 `ensurepip`，Ubuntu 上再回退安装 `python3-pip`。
   - 系统 Python 受 PEP 668 限制时，自动改用 `--break-system-packages`。

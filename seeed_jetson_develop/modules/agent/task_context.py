@@ -8,13 +8,14 @@ from pathlib import Path
 
 from .cli_tools import local_skills_dirs
 
-PRESETS = ("ssh", "network", "camera", "arm_read", "arm", "radar", "free")
-ICONS = {"ssh": "💻", "network": "🌐", "camera": "📷", "arm_read": "📊",
+PRESETS = ("ssh", "network", "camera", "yolo", "arm_read", "arm", "radar", "free")
+ICONS = {"ssh": "💻", "network": "🌐", "camera": "📷", "yolo": "📹", "arm_read": "📊",
          "arm": "🦾", "radar": "📡", "free": "🧭"}
 SKILL_ROUTES = {
     "ssh": ("developtool-device",),
     "network": ("developtool-device", "jetson-pc-wired-share"),
     "camera": ("developtool-device",),
+    "yolo": ("developtool-device", "deploy-yolo-env"),
     "arm_read": ("developtool-device", "soarm-control", "rebot-arm-grasp"),
     "arm": ("developtool-device", "soarm-control", "rebot-arm-grasp", "lerobot-env-setup"),
     "radar": ("developtool-device",),
@@ -27,6 +28,8 @@ def match_task(text: str) -> str:
     if any(word in text for word in ("机械臂", "robot arm", "soarm", "so-arm", "rebot", "抓取", "joint")):
         moving = ("控制", "移动", "抓取", "搬", "move", "pick", "grasp", "control")
         return "arm" if any(word in text for word in moving) else "arm_read"
+    if any(word in text for word in ("yolo", "yolov5", "yolov8", "yolov11", "yolov26", "目标检测", "object detect")):
+        return "yolo"
     for task, words in (
         ("network", ("网络共享", "共享网络", "共享上网", "internet shar", "network shar", "nat", "wired-share")),
         ("camera", ("摄像头", "相机", "camera", "video", "csi", "rtsp")),
