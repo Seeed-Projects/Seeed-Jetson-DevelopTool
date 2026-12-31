@@ -4,6 +4,7 @@ Seeed Jetson Develop Tool - 主窗口 V2
 """
 import json
 import logging
+import os
 import re
 import sys
 import threading
@@ -959,6 +960,18 @@ class MainWindowV2(QMainWindow):
 
     def _update_env_label(self):
         if not hasattr(self, "_env_dot"):
+            return
+        # 宣传片模拟: SIM_DEVICE_LABEL=recovery|ssh 时伪造设备状态
+        sim = os.environ.get("SIM_DEVICE_LABEL", "").strip().lower()
+        if sim == "recovery":
+            self._env_text.setText(t("common.status.recovery", lang=self._lang))
+            self._env_text.setStyleSheet(f"color:{C_GREEN}; font-size:{pt(10)}pt; background:transparent;")
+            self._env_dot.setColor(C_GREEN)
+            return
+        if sim == "ssh":
+            self._env_text.setText(t("common.status.ssh", lang=self._lang))
+            self._env_text.setStyleSheet(f"color:{C_BLUE}; font-size:{pt(10)}pt; background:transparent;")
+            self._env_dot.setColor(C_BLUE)
             return
         if self._is_jetson:
             self._env_text.setText(t("common.status.local_jetson", lang=self._lang))

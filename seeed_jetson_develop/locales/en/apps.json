@@ -59,5 +59,14 @@
   "apps.msg.confirm_uninstall.title": "Confirm Uninstall",
   "apps.msg.confirm_uninstall.body": "Uninstall '{name}'?",
   "apps.browser.title": "Install Browser",
-  "apps.browser.body": "Please choose a browser to install. After installation, snapd will be fixed and held automatically."
+  "apps.browser.body": "Please choose a browser to install. After installation, snapd will be fixed and held automatically.",
+  "apps.dialog.bg.title": "Minimize to Background",
+  "apps.dialog.bg.body": "<b>{name}</b> will continue running in the background.\n\nClick the status bar at the top to restore this window.",
+  "apps.dialog.bg.minimize": "Minimize",
+  "apps.dialog.close.title": "Cancel Installation?",
+  "apps.dialog.close.body": "<b>{name}</b> is still installing.\n\nClosing will stop the process.",
+  "apps.dialog.close.stop": "Stop & Close",
+  "apps.dialog.close.keep": "Keep Running",
+  "apps.status.bg_running": "⏳ {name}  (click to restore)",
+  "apps.status.bg_done": "{icon} {name}  (click to view)"
 }

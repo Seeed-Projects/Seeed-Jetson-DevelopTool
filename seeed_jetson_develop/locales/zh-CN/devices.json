@@ -58,5 +58,9 @@
   "devices.torch_install.failed": "安装未完成，请检查日志。",
   "devices.torch_install.cancelled": "已取消",
   "devices.torch_install.cmd_failed": "命令失败 (rc={rc})",
-  "devices.btn.install_torch": "安装 PyTorch"
+  "devices.btn.install_torch": "安装 PyTorch",
+  "devices.torch_install.probing": "正在探测 Jetson 上的 Python / conda 环境……",
+  "devices.torch_install.no_profile": "当前 Jetson 版本没有匹配的 PyTorch 安装配置。",
+  "devices.torch_install.no_target": "未找到 Python {py} 的目标环境。请先安装 conda，或创建匹配的环境。",
+  "devices.torch_install.target_hint": "安装目标：{target}"
 }

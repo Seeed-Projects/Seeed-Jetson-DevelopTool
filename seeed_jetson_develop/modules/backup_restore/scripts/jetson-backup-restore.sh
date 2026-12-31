@@ -91,8 +91,7 @@ usage() {
   -r <board>   恢复: 调用 l4t_backup_restore.sh -e <dev> -r <board>
   -m <board>   打包: 调用 l4t_initrd_flash.sh --use-backup-image --no-flash
                --massflash 5 <board> internal, 在 L4T_DIR 下生成 mfi_<board>/
-               目录与 mfi_<board>.tar.gz (需先完成备份; 打包无需设备,
-               设备只在把该包烧录到目标机时才需进入 Recovery)
+               目录与 mfi_<board>.tar.gz (需先完成备份, 设备保持 Recovery)
   --cleanup <board>
                清理打包中间产物: 删除 tools/backup_restore/images 下的镜像
                (system/boot/kernel + nvpartitionmap) 与 L4T_DIR/mfi_<board>/ 目录,
@@ -272,13 +271,7 @@ check_disk
 if [ ! -e /dev/pts/ptmx ]; then
     die "host /dev/pts 损坏 (无 /dev/pts/ptmx), sshpass 无法工作。修复: sudo mount -t devpts devpts /dev/pts -o gid=5,mode=620,ptmxmode=0666"
 fi
-# NFS 只为「设备经网络挂载根文件系统」的流程准备 (备份/还原要让 initrd 起来)。
-# massflash 打包是 l4t_initrd_flash.sh --no-flash, 纯本机操作, 不起 NFS
-# (也少一次需要 sudo 的启动面)。
-case "${MODE}" in
-    backup|restore) ensure_nfs_services ;;
-    *) info "跳过 NFS 预检 (MODE=${MODE} 不需要设备网络挂载)" ;;
-esac
+ensure_nfs_services
 
 # ---- 归档 images 根的现有备份集 (同盘 mv, 零拷贝零空间) ----
 # 必须在下一次备份前做: 设备写镜像用就地截断 (dd of=/tar 重定向), 不归档会覆盖旧套。

@@ -51,6 +51,7 @@ from seeed_jetson_develop.gui.theme import (
     show_info_message as _show_info,
     show_warning_message as _show_warning,
     ask_question_message as _ask_question,
+    create_themed_message_box as _create_themed_message_box,
 )
 from seeed_jetson_develop.gui.widgets.toast_notification import Toast
 from seeed_jetson_develop.gui.widgets.loading_spinner import LoadingSpinner
@@ -105,6 +106,40 @@ class _AdaptiveStackedWidget(QStackedWidget):
         self.setFixedHeight(max(0, natural))
         self.updateGeometry()
 
+    def resync_dynamic(self):
+        """进度条/徽标/下载面板等动态 show/hide 后的高度同步。
+
+        sizeHint()/layout.totalSizeHint() 在 hide 后立即读仍返回旧值
+        (布局失效是延迟处理的, QTimer(0)/双跳都太早), 实测需 ~50ms 才
+        失效完成。用 50ms 真实延迟再读数, 避免进度条与按钮重叠。
+        """
+        from qtpy.QtCore import QTimer
+        if getattr(self, "_resync_timer", None) is not None:
+            try:
+                self._resync_timer.stop()
+            except RuntimeError:
+                pass
+        self._resync_timer = QTimer(self)
+        self._resync_timer.setSingleShot(True)
+
+        def _apply():
+            try:
+                self._resync_timer = None
+                cur = self.currentWidget()
+                if cur is None:
+                    return
+                lay = cur.layout()
+                # totalSizeHint 反映当前可见子项; 兜底读 sizeHint
+                total = lay.totalSizeHint().height() if lay is not None else cur.sizeHint().height()
+                natural = max(0, total or cur.sizeHint().height())
+                self.setFixedHeight(natural)
+                self.updateGeometry()
+            except RuntimeError:
+                pass
+
+        self._resync_timer.timeout.connect(_apply)
+        self._resync_timer.start(50)
+
     def setCurrentIndex(self, index: int):
         super().setCurrentIndex(index)
         self.sync_height()
@@ -135,6 +170,7 @@ class BackupRestorePage(PageBase):
     def __init__(self):
         self._thread: BackupRestoreThread | PrepareThread | None = None
         self._prepare_ctx: tuple[str, str] | None = None  # (version, root) at launch
+        self._pending_package: tuple[str, str] | None = None  # (src, label) 编译后继续打包
         super().__init__(
             title=_tt("backup.page.title"),
             subtitle=_tt("backup.page.subtitle"),
@@ -333,23 +369,20 @@ class BackupRestorePage(PageBase):
         wizard_lay_root.setContentsMargins(0, 0, 0, 0)
         wizard_lay_root.setSpacing(_pt(10))
 
-        # ── 顶部出口: step0 没有「上一步」, 误入向导时必须能退回总览 ────
-        wiz_top = QHBoxLayout()
-        wiz_top.setContentsMargins(0, 0, 0, 0)
-        wiz_top.setSpacing(_pt(8))
-        self._back_btn = _btn(_tt("backup.overview.back"), small=True)
-        self._back_btn.setToolTip(_tt("backup.overview.back_hint"))
-        self._back_btn.clicked.connect(self._back_to_overview)
-        wiz_top.addWidget(self._back_btn)
-        wiz_top.addStretch()
-        wizard_lay_root.addLayout(wiz_top)
-
         # ── 步骤指示卡: 准备 → 配置 → 执行 ─────────────────────────────
         wizard_card = _pin_height(_card(12))
         wizard_lay = QVBoxLayout(wizard_card)
         wizard_lay.setContentsMargins(0, 0, 0, 0)
         self._step_indicator = StepIndicator([_tt(k) for k in _SECTION_STEPS])
-        wizard_lay.addWidget(self._step_indicator)
+        # 向导标题行: 步骤指示器 + 返回总览 (任何一步都能回备份列表)
+        wizard_head = QHBoxLayout()
+        wizard_head.setContentsMargins(0, 0, 0, 0)
+        wizard_head.setSpacing(_pt(8))
+        wizard_head.addWidget(self._step_indicator, 1)
+        self._wizard_back_btn = _btn(_tt("backup.overview.back"), small=True)
+        self._wizard_back_btn.clicked.connect(self._back_to_overview)
+        wizard_head.addWidget(self._wizard_back_btn)
+        wizard_lay.addLayout(wizard_head)
         wizard_lay_root.addWidget(wizard_card)
 
         # ── 内容栈: 一次只显示一步 ─────────────────────────────────────
@@ -468,6 +501,12 @@ class BackupRestorePage(PageBase):
         detect_btn.clicked.connect(self._auto_detect_l4t)
         env_action_row.addWidget(detect_btn)
         env_lay.addLayout(env_action_row)
+
+        # 内核编译选项: 打包 BSP 需要 Seeed 编译内核; 仅备份/还原不必勾选。
+        self._build_kernel_cb = QCheckBox(_tt("backup.prepare.build_kernel"))
+        self._build_kernel_cb.setToolTip(_tt("backup.prepare.build_kernel_hint"))
+        self._build_kernel_cb.setChecked(False)
+        env_lay.addWidget(self._build_kernel_cb)
 
         # 进度 + 下载
         self._progress_bar = ShinyProgressBar()
@@ -658,6 +697,30 @@ class BackupRestorePage(PageBase):
         btn_row.addWidget(self._stop_btn)
         btn_row.addStretch()
         s2_card_lay.addLayout(btn_row)
+
+        # 打包 BSP 选项: 打包完成后是否清理中间产物 (默认保留镜像集)
+        self._clean_after_cb = QCheckBox(_tt("backup.run.clean_after"))
+        self._clean_after_cb.setToolTip(_tt("backup.run.clean_after_hint"))
+        self._clean_after_cb.setChecked(False)
+        pack_opts = QHBoxLayout()
+        pack_opts.setSpacing(_pt(10))
+        pack_opts.addWidget(self._clean_after_cb)
+        pack_opts.addStretch()
+        s2_card_lay.addLayout(pack_opts)
+
+        # 执行进度: 阶段徽标 + 进度条 (脚本 [PROGRESS] 驱动)
+        run_prog_row = QHBoxLayout()
+        run_prog_row.setSpacing(_pt(10))
+        self._run_stage_badge = StatusBadge("", "info")
+        run_prog_row.addWidget(self._run_stage_badge)
+        self._run_progress_bar = ShinyProgressBar()
+        self._run_progress_bar.setRange(0, 100)
+        self._run_progress_bar.setValue(0)
+        self._run_progress_bar.setTextVisible(False)
+        self._run_progress_bar.setFixedHeight(_pt(8))
+        self._run_progress_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        run_prog_row.addWidget(self._run_progress_bar, 1)
+        s2_card_lay.addLayout(run_prog_row)
 
         # 恢复源: 默认 images 或历史备份集子目录
         source_row = QHBoxLayout()
@@ -856,23 +919,12 @@ class BackupRestorePage(PageBase):
         """总览 → 原始向导 (回到第一步准备)。"""
         self._goto_step(0)
         self._page_stack.setCurrentWidget(self._page_stack.widget(1))
-        # 向导内容比总览高: 不回到顶部会把「返回总览」和步骤条滚出视口
-        self._scroll.verticalScrollBar().setValue(0)
 
     def _back_to_overview(self):
         """向导 → 总览 (任务结束/用户手动返回)。"""
         self._page_stack.setCurrentWidget(self._page_stack.widget(0))
         self._refresh_backup_sets()
         self._refresh_run_buttons()
-        self._scroll.verticalScrollBar().setValue(0)
-
-    def _set_back_enabled(self, enabled: bool):
-        """返回总览按钮: 有任务在跑时禁用 —— 日志/进度/停止键都在向导页内,
-        放行会让用户失去唯一的取消与控制视图。"""
-        self._back_btn.setEnabled(enabled)
-        self._back_btn.setToolTip(
-            _tt("backup.overview.back_hint") if enabled
-            else _tt("backup.overview.back_busy"))
 
     def _go_prev(self):
         cur = self._stack.currentIndex()
@@ -900,7 +952,8 @@ class BackupRestorePage(PageBase):
             return str(path)
         return None
 
-    def _start_prepare(self):
+    def _start_prepare(self, build_kernel: bool | None = None):
+        """一键准备。``build_kernel`` None → 读勾选框; True/False → 强制。"""
         if self._thread is not None and self._thread.isRunning():
             _show_warning(self, _tt("backup.run.busy_title"),
                           _tt("backup.run.busy_msg"))
@@ -936,15 +989,23 @@ class BackupRestorePage(PageBase):
         set_backup_state(workspace=root, sudo_pass=sudo_pass)
 
         self._log_view.clear()
+        # 确保用户能看到准备过程的进度与日志 (从任意入口触发都要可见)
+        self._sync_page_stack()
+        self._set_log_visible(True)
+        self._progress_bar.setValue(0)
+        self._progress_badge.set_status("info", "")
         self._prepare_ctx = (version, root)
         self._set_prepare_running(True)
 
+        use_build = (build_kernel if build_kernel is not None
+                     else (hasattr(self, "_build_kernel_cb") and self._build_kernel_cb.isChecked()))
         self._thread = PrepareThread(
             script=script,
             version=version,
             root=root,
             sudo_pass=self._sudo_edit.text().strip(),
-            minimal=True,
+            minimal=not use_build,
+            build_kernel=use_build,
         )
         self._thread.log.connect(self._append_log)
         self._thread.progress.connect(self._on_prepare_progress)
@@ -969,6 +1030,8 @@ class BackupRestorePage(PageBase):
         self._progress_badge.set_status("info")
         self._progress_bar.show()
         self._progress_badge.show()
+        # 进度条动态出现: 延后一拍同步高度, 防止与按钮行重叠
+        self._stack.resync_dynamic()
 
     def _on_download_list(self, items: list[str]):
         # 清空旧项
@@ -980,6 +1043,7 @@ class BackupRestorePage(PageBase):
         self._downloads_done = False
         if not items:
             self._download_panel.hide()
+            self._stack.resync_dynamic()
             return
         self._download_panel.show()
         for name in items:
@@ -998,6 +1062,8 @@ class BackupRestorePage(PageBase):
             lay.addWidget(badge)
             self._download_layout.addWidget(row)
             self._download_items[name] = (badge, progress)
+        # 行全部挂好后统一同步高度, 防止与下方按钮行重叠
+        self._stack.resync_dynamic()
 
     def _on_download_start(self, name: str):
         item = self._download_items.get(name)
@@ -1035,6 +1101,18 @@ class BackupRestorePage(PageBase):
             self._refresh_boards()
             self._status_badge.setVisible(True)
             self._status_badge.set_status("ok", _tt("backup.status.ok"))
+            # 「先编译内核再打包」链路: 编译成功 → 自动继续打包
+            pending = getattr(self, "_pending_package", None)
+            self._pending_package = None
+            if pending is not None:
+                src, label = pending
+                self._prepare_ctx = None
+                self._thread = None
+                self._selected_backup_set = src
+                self._backup_source_combo.setCurrentText(label)
+                self._refresh_backup_sets()
+                self._start("massflash")
+                return
         else:
             self._status_badge.setVisible(True)
             self._status_badge.set_status("error", _tt("backup.status.error"))
@@ -1053,12 +1131,13 @@ class BackupRestorePage(PageBase):
         if not running:
             self._downloads_done = False
         self._prepare_btn.setEnabled(not running)
-        self._set_back_enabled(not running)
         self._stop_prepare_btn.setEnabled(running)
         self._prepare_spinner.setVisible(running)
         if not running:
             self._progress_bar.hide()
             self._progress_badge.hide()
+            # 进度条/徽标隐藏后高度回缩, 延后一拍同步
+            self._stack.resync_dynamic()
             if self._is_env_ready():
                 self._set_phase(3)
             elif self._phase_state >= 0:
@@ -1084,7 +1163,13 @@ class BackupRestorePage(PageBase):
             return str(path)
         return None
 
-    def _start(self, mode: str):
+    def _start(self, mode: str, clean_after: bool | None = None):
+        """执行备份/还原/打包/清理。
+
+        ``clean_after``: massflash 打包后是否清理中间产物。
+        - None → 读向导第 3 步勾选框
+        - bool → 直接采用 (列表行打包时由弹窗询问决定)
+        """
         if self._thread is not None and self._thread.isRunning():
             _show_warning(self, _tt("backup.run.busy_title"),
                           _tt("backup.run.busy_msg"))
@@ -1132,12 +1217,8 @@ class BackupRestorePage(PageBase):
 
         # 勾选了"等待 Recovery"时, 先立即探测设备是否已在 Recovery,
         # 不在则直接提醒, 不启动流程 (避免空跑/60s 后才报超时)。
-        # 只有需要设备引导 initrd 的流程才拦: 备份/还原。
-        # 打包 massflash 走 l4t_initrd_flash.sh --no-flash, 纯读本机备份镜像
-        # 生成 mfi_*.tar.gz, 设备不在 Recovery 也能打包 (烧录才需要);
-        # cleanup 只删本机树内产物, 同样无需设备。
-        if mode in ("backup", "restore") and self._wait_apx_cb.isChecked() \
-                and not self._device_in_recovery():
+        # cleanup 只删本机树内产物, 无需设备, 跳过此检查。
+        if mode != "cleanup" and self._wait_apx_cb.isChecked() and not self._device_in_recovery():
             _show_warning(
                 self,
                 _tt("backup.run.not_recovery_title"),
@@ -1175,13 +1256,55 @@ class BackupRestorePage(PageBase):
             board=board,
             l4t_dir=l4t_dir,
             device=device,
-            wait_apx=self._wait_apx_cb.isChecked() and mode in ("backup", "restore"),
+            wait_apx=self._wait_apx_cb.isChecked(),
             sudo_pass=sudo_pass,
             source_dir=source_dir,
+            clean_after=(
+                clean_after if clean_after is not None
+                else (self._clean_after_cb.isChecked() if hasattr(self, "_clean_after_cb") else False)
+            ),
         )
         self._thread.log.connect(self._append_log)
+        self._thread.progress.connect(self._on_run_progress)
         self._thread.done.connect(lambda ok, msg: self._on_finished(mode, ok, msg))
+        # 跳转到向导执行步并展开日志 — 备份/还原/打包全程可见进度与串口日志
+        self._goto_step(2)
+        self._sync_page_stack()
+        self._show_run_log()
         self._thread.start()
+
+    def _sync_page_stack(self):
+        """确保当前显示向导页 (总览→执行时进入向导)。"""
+        try:
+            if self._page_stack.currentIndex() != 1:
+                self._page_stack.setCurrentWidget(self._page_stack.widget(1))
+        except Exception:
+            pass
+
+    def _show_run_log(self):
+        """展开执行日志区, 串口输出全程可见。"""
+        try:
+            self._log_view.setVisible(True)
+            self._log_toggle.setText(_tt("backup.prepare.hide_details"))
+        except Exception:
+            pass
+
+    def _on_run_progress(self, cur: int, total: int, label: str):
+        """执行进度 (备份/还原/打包/清理): 进度条 + 阶段徽标。
+
+        脚本发的 label 是 i18n key (如 backup.run.progress.massflash.build),
+        按当前语言翻译; 找不到 key 时回退原值。
+        """
+        try:
+            if total > 0:
+                self._run_progress_bar.setRange(0, total)
+                self._run_progress_bar.setValue(cur)
+            text = label or ""
+            if text:
+                text = _tt(f"backup.run.progress.{text}")
+            self._run_stage_badge.set_status("info", text or "")
+        except RuntimeError:
+            pass
 
     def _stop(self):
         if self._thread is not None and self._thread.isRunning():
@@ -1192,7 +1315,6 @@ class BackupRestorePage(PageBase):
         self._backup_btn.setEnabled(not running)
         self._restore_btn.setEnabled(not running)
         self._massflash_btn.setEnabled(not running)
-        self._set_back_enabled(not running)
         # 备份/恢复进行中, 一键准备不可并行
         self._prepare_btn.setEnabled(not running)
         self._stop_prepare_btn.setEnabled(False)
@@ -1259,19 +1381,10 @@ class BackupRestorePage(PageBase):
                 if answer == QMessageBox.Yes:
                     self._start("massflash")
                     return
-            # massflash 打包完成 → 镜像集仍保留, 询问客户是否删除以省空间
-            if mode == "massflash":
-                answer = _ask_question(
-                    self,
-                    _tt("backup.massflash.keep_images_title"),
-                    _tt("backup.massflash.keep_images_msg",
-                        pkg=self._massflash_pkg_path() or "—",
-                        img=self._images_dir() or "—"),
-                    buttons=QMessageBox.Yes | QMessageBox.No,
-                )
-                if answer == QMessageBox.Yes:
-                    self._start("cleanup")
-                    return
+            # massflash 打包完成后不再二次询问"是否删除镜像集":
+            # 保留与否已由打包前的选择决定 (列表弹窗 / 向导第 3 步勾选框
+            # → --clean-after)。重复弹窗会误导用户误删镜像, 已移除。
+            # (脚本在 CLEAN_AFTER=0 时保留 images 镜像, 无需 UI 再确认。)
         else:
             self._status_badge.setVisible(True)
             self._status_badge.set_status("error", _tt("backup.status.error"))
@@ -1286,10 +1399,21 @@ class BackupRestorePage(PageBase):
             # 失败/取消: 停留在当前执行页并保留日志, 不自动跳回
             # 总览页 —— 跳走会把刚展开的日志连同 wizard 一起隐藏,
             # 用户没机会看完失败原因。
+            self._reset_run_progress()
             self._thread = None
             return
+        self._reset_run_progress()
         self._thread = None
         self._back_to_overview()
+
+    def _reset_run_progress(self):
+        """任务结束后重置执行进度条与阶段徽标。"""
+        try:
+            self._run_progress_bar.setValue(0)
+            self._run_progress_bar.setRange(0, 100)
+            self._run_stage_badge.set_status("default", "")
+        except RuntimeError:
+            pass
 
     def _massflash_pkg_path(self) -> str | None:
         """Latest massflash BSP package (mfi_*.tar.gz) produced under L4T_DIR."""
@@ -1497,10 +1621,52 @@ class BackupRestorePage(PageBase):
         self._start("restore")
 
     def _select_set_and_package(self, src: str, label_text: str):
-        """点击列表行「打包BSP」: 选中该备份集并打包成 massflash (历史集经 --source)。"""
+        """点击列表行「打包BSP」: 选中该备份集并打包成 massflash (历史集经 --source)。
+
+        打包前:
+        1. 树内无 Seeed 编译内核时, 先问「先编译内核再打包 / 直接打包 / 取消」;
+        2. 再问打包完成后是否清理中间镜像。
+        """
         self._selected_backup_set = src
         self._backup_source_combo.setCurrentText(label_text)
-        self._start("massflash")
+
+        # ① 内核检查: 只有成功编译过 (脚本写 .seeed_kernel_built 标记) 才算 Seeed 内核
+        l4t = self._l4t_dir
+        stamp = Path(l4t) / ".seeed_kernel_built" if l4t else None
+        if stamp is not None and not stamp.is_file():
+            # buttons=0: 不要主题框默认的「确定」, 只保留下面三个自定义按钮
+            msg = _create_themed_message_box(
+                self,
+                _tt("backup.massflash.kernel_title"),
+                _tt("backup.massflash.kernel_msg"),
+                icon=QMessageBox.Warning,
+                buttons=0,
+            )
+            build_btn = msg.addButton(_tt("backup.massflash.kernel_build"), QMessageBox.AcceptRole)
+            direct_btn = msg.addButton(_tt("backup.massflash.kernel_direct"), QMessageBox.AcceptRole)
+            msg.addButton(_tt("common.cancel"), QMessageBox.RejectRole)
+            msg.exec_()
+            clicked = msg.clickedButton()
+            if clicked is build_btn:
+                # 先跑一键准备(编译内核), 完成后自动继续打包。
+                # 必须切到向导页并展开日志, 否则用户看不到编译进度/日志。
+                self._pending_package = (src, label_text)
+                self._enter_wizard()
+                self._set_log_visible(True)
+                self._start_prepare(build_kernel=True)
+                return
+            if clicked is not direct_btn:
+                return
+
+        # ② 清理选项
+        answer = _ask_question(
+            self,
+            _tt("backup.massflash.clean_title"),
+            _tt("backup.massflash.clean_msg", label=label_text),
+            buttons=QMessageBox.Yes | QMessageBox.No,
+        )
+        # Yes = 勾选清理; No = 保留镜像集
+        self._start("massflash", clean_after=(answer == QMessageBox.Yes))
 
     def _delete_backup_set(self, src: str):
         """删除一个备份集 (确认后移除其镜像文件/目录)。"""

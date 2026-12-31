@@ -58,5 +58,9 @@
   "devices.torch_install.failed": "Installation incomplete. Check the log.",
   "devices.torch_install.cancelled": "Cancelled",
   "devices.torch_install.cmd_failed": "Command failed (rc={rc})",
-  "devices.btn.install_torch": "Install PyTorch"
+  "devices.btn.install_torch": "Install PyTorch",
+  "devices.torch_install.probing": "Probing Python / conda environments on Jetson...",
+  "devices.torch_install.no_profile": "No compatible PyTorch profile found for this Jetson release.",
+  "devices.torch_install.no_target": "No Python target matching Python {py} was found. Install conda first or create a compatible environment.",
+  "devices.torch_install.target_hint": "Install target: {target}"
 }

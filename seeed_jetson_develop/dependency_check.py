@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -312,8 +313,36 @@ def _apt_package_known(name: str) -> bool:
         return False
 
 
+def _has_usable_x_display() -> bool:
+    """Return True when DISPLAY points to a reachable local X server.
+
+    xvfb is only a headless fallback used by run_v2.py; requiring it on a
+    machine that already has a working X display is wrong.
+    """
+    display = os.environ.get("DISPLAY", "")
+    if not display:
+        return False
+    match = re.match(r"^:(\d+)", display)
+    if not match:
+        return False
+    sock_path = f"/tmp/.X11-unix/X{match.group(1)}"
+    if not os.path.exists(sock_path):
+        return False
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(2)
+        s.connect(sock_path)
+        s.close()
+        return True
+    except OSError:
+        return False
+
+
 def _required_system_packages() -> list[str]:
     packages = list(_DEBIAN_SYSTEM_PACKAGES)
+    if _has_usable_x_display():
+        # 已有可用 X display 时 xvfb 仅作 fallback，不再要求安装。
+        packages = [name for name in packages if name != "xvfb"]
     if not _apt_package_known("libgl1") and _apt_package_known(_LEGACY_GL_PACKAGE):
         packages = [
             _LEGACY_GL_PACKAGE if name == "libgl1" else name for name in packages
