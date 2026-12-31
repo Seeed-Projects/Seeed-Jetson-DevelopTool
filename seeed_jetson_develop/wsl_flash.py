@@ -2226,11 +2226,13 @@ PY"""
             self._log(f"[WSL flash] Archive is on Windows, mapped to WSL path: {archive_wsl}")
 
         foldername = self.firmware_info.get("foldername", "")
-        expected_sha256 = (
-            str(self.firmware_info.get("sha256") or "").strip().lower()
-            if self.verify_archive_sha256
-            else ""
-        )
+        expected_sha256 = ""
+        if self.verify_archive_sha256:
+            # Placeholder values ("TBD", "") must not become an expectation the
+            # WSL side can never satisfy (issue #35).
+            from seeed_jetson_develop.flash import _normalized_sha256
+
+            expected_sha256 = _normalized_sha256(self.firmware_info.get("sha256"))
         # Use empty unquoted string for shell so that [ -n "$VAR" ] correctly returns false.
         # shlex.quote("") produces "''" which makes [ -n "''" ] return true (bug).
         expected_sha256_shell = expected_sha256 if expected_sha256 else '""'

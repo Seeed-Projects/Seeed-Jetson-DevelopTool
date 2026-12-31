@@ -1140,10 +1140,10 @@
   },
   {
     "product": "j601",
-    "l4t": "38.4.0",
-    "mainlink": "https://seeedstudio88-my.sharepoint.com/:u:/g/personal/youjiang_yu_seeedstudio88_onmicrosoft_com/IQDl1KZzAAp4RbUITscZfYEWAcM8Slml7ZG3YFrbN0vxgo8?e=BRDqX8",
-    "filename": "mfi_recomputer-thor-carrier-j6015-7.1-38.4.0-2026-07-13.tar.gz",
+    "l4t": "39.2.0",
+    "mainlink": "https://seeedstudio88-my.sharepoint.com/:u:/g/personal/dayu_li_seeedstudio88_onmicrosoft_com/IQDYMOUFinK_QZYbge1V0xF-AZG0-7Ny1mrfgxAEqBWVhsc?e=upvrXo",
+    "filename": "mfi_recomputer-thor-carrier-j6015-7.2.0-39.2.0-2026-11-20.tar.gz",
     "foldername": "mfi_recomputer-thor-carrier-j6015",
-    "sha256": "TBD"
+    "sha256": "4c8a5832dcaf9e12220c3ffd6767142f6240a6f5427f46b1157470cd4f5d0fc1"
   }
 ]

@@ -271,6 +271,12 @@ __ARCHIVE_BELOW__
 WINDOWS_PS1_TEMPLATE = r"""# Seeed Jetson Develop Tool - Windows Installer
 # Version: {version}
 # Run with: powershell -ExecutionPolicy Bypass -File install-windows.ps1
+# Offline / proxy-blocked machines: pass the Python installer explicitly
+#   ... -PythonInstallerPath C:\Users\me\Downloads\python-3.11.9-amd64.exe
+
+param(
+    [string]$PythonInstallerPath = ""
+)
 
 $AppName    = "{app_name}"
 $AppVersion = "{version}"
@@ -289,25 +295,133 @@ Write-Host ""
 
 # ── Find Python ───────────────────────────────────────────────────────────────
 Write-Step "Checking Python..."
-$PythonCmd = $null
-foreach ($cmd in @("python", "python3", "py")) {{
+function Test-PythonCandidate {{
+    param($Cmd)
     try {{
-        $ver = & $cmd -c "import sys; v=sys.version_info; print(v.major, v.minor)" 2>$null
+        $ver = & $Cmd -c "import sys; v=sys.version_info; print(v.major, v.minor)" 2>$null
         if ($ver) {{
             $parts = $ver.Trim().Split(" ")
-            if ([int]$parts[0] -ge 3 -and [int]$parts[1] -ge 8) {{
-                $PythonCmd = $cmd; break
-            }}
+            if ([int]$parts[0] -ge 3 -and [int]$parts[1] -ge 8) {{ return $true }}
         }}
     }} catch {{ }}
+    return $false
 }}
+
+function Find-Python {{
+    foreach ($cmd in @("python", "python3", "py")) {{
+        if (Test-PythonCandidate $cmd) {{ return $cmd }}
+    }}
+    # A silent per-user install does not refresh this session's PATH, so also
+    # probe the default install locations.
+    $known = @()
+    if ($env:LOCALAPPDATA) {{
+        $known += @(
+            (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\python.exe"),
+            (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"),
+            (Join-Path $env:LOCALAPPDATA "Programs\Python\Python313\python.exe")
+        )
+    }}
+    if ($env:ProgramFiles) {{
+        $known += @(
+            (Join-Path $env:ProgramFiles "Python311\python.exe"),
+            (Join-Path $env:ProgramFiles "Python312\python.exe")
+        )
+    }}
+    foreach ($path in $known) {{
+        if (Test-Path -LiteralPath $path) {{ return $path }}
+    }}
+    return $null
+}}
+
+function Save-PythonInstaller {{
+    param($Url, $Out)
+
+    # python.org requires TLS 1.2+; Windows PowerShell 5.1 still defaults to
+    # TLS 1.0 on older builds, and a TLS-inspecting proxy breaks OpenSSL chains.
+    try {{
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11
+    }} catch {{ }}
+
+    if ($PythonInstallerPath) {{
+        if (-not (Test-Path -LiteralPath $PythonInstallerPath)) {{
+            throw "PythonInstallerPath not found: $PythonInstallerPath"
+        }}
+        Copy-Item -LiteralPath $PythonInstallerPath -Destination $Out -Force
+        Write-Ok "Using local installer: $PythonInstallerPath"
+        return
+    }}
+
+    # Invoke-WebRequest uses the Windows trust store and the system proxy, which
+    # is exactly what Python's own TLS stack could not do on these machines.
+    try {{
+        Write-Step "Downloading $Url"
+        Invoke-WebRequest -Uri $Url -OutFile $Out -UseBasicParsing
+        return
+    }} catch {{
+        Write-Warn "Invoke-WebRequest failed: $($_.Exception.Message)"
+    }}
+
+    # curl.exe ships with Windows 10 1803+ and also uses the Windows trust store.
+    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+    if (Test-Path -LiteralPath $curl) {{
+        Write-Step "Retrying download with curl.exe"
+        & $curl -L --fail --silent --show-error -o $Out $Url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $Out)) {{ return }}
+        Write-Warn "curl.exe exited with code $LASTEXITCODE"
+    }}
+
+    throw "Could not download the Python installer from python.org."
+}}
+
+$PythonCmd = Find-Python
 if (-not $PythonCmd) {{
-    Write-Fail "Python 3.8+ not found."
-    Write-Host "  Download from: https://www.python.org/downloads/"
-    Write-Host "  Make sure to check 'Add Python to PATH' during installation."
-    Read-Host "`nPress Enter to exit"
-    exit 1
+    $PyVersion = "3.11.9"
+    $PyUrl     = "https://www.python.org/ftp/python/$PyVersion/python-$PyVersion-amd64.exe"
+    $PySha256  = "5ee42c4eee1e6b4464bb23722f90b45303f79442df63083f05322f1785f5fdde"
+    $PyExe     = Join-Path $env:TEMP "python-$PyVersion-amd64.exe"
+
+    Write-Warn "Python 3.8+ not found - installing Python $PyVersion automatically."
+    try {{
+        Save-PythonInstaller $PyUrl $PyExe
+
+        $hash = (Get-FileHash -LiteralPath $PyExe -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne $PySha256) {{
+            throw "SHA256 mismatch: got $hash, expected $PySha256"
+        }}
+        Write-Ok "Installer verified (SHA256 $PySha256)"
+
+        Write-Step "Installing Python $PyVersion (silent, per-user)"
+        $installArgs = @("/quiet", "InstallAllUsers=0", "PrependPath=1", "Include_launcher=1", "Include_test=0", "Shortcuts=0")
+        $proc = Start-Process -FilePath $PyExe -ArgumentList $installArgs -Wait -PassThru
+        if ($proc.ExitCode -ne 0) {{
+            throw "The Python installer exited with code $($proc.ExitCode)"
+        }}
+        Write-Ok "Python $PyVersion installed"
+    }} catch {{
+        Write-Fail "Automatic Python installation failed: $_"
+        Write-Host ""
+        Write-Host "  Fix it in one of these ways, then re-run this installer:"
+        Write-Host "    1) Install Python 3.8+ yourself: https://www.python.org/downloads/"
+        Write-Host "       (tick 'Add Python to PATH'), then open a NEW PowerShell window."
+        Write-Host "    2) Download the installer manually and point this script at it:"
+        Write-Host "       powershell -ExecutionPolicy Bypass -File install-windows.ps1 -PythonInstallerPath C:\path\to\python-$PyVersion-amd64.exe"
+        Write-Host "    3) Behind a corporate proxy, configure it for Windows first:"
+        Write-Host "       netsh winhttp set proxy proxyhost:port"
+        Write-Host "       (or Internet Options > Connections > LAN settings), then re-run."
+        Write-Host ""
+        Read-Host "Press Enter to exit"
+        exit 1
+    }}
+
+    $PythonCmd = Find-Python
+    if (-not $PythonCmd) {{
+        Write-Fail "Python was installed but this session still cannot see it."
+        Write-Host "  Close this window, open a new PowerShell, and re-run the installer."
+        Read-Host "Press Enter to exit"
+        exit 1
+    }}
 }}
+
 $PyVer = & $PythonCmd --version 2>&1
 Write-Ok "Python: $PythonCmd ($PyVer)"
 

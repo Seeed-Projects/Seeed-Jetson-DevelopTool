@@ -44,15 +44,19 @@ class FileTransferThread(QThread):
         self.log.emit(message)
 
     def _ensure_remote_dir(self, sftp, remote_dir: str) -> bool:
-        """递归创建远端目录（类似 mkdir -p）。"""
+        """递归创建远端目录（类似 mkdir -p），保留绝对路径前缀。
+
+        之前 `strip("/")` 把 `/tmp/uploads` 变成相对路径 `tmp/uploads`，
+        SFTP 会按用户主目录解析，于是建的目录是 `~/tmp/uploads` 而不是目标，
+        向新目录上传时 put 会因父目录不存在而失败。
+        """
         if remote_dir in ("", ".", "~/"):
             return True
-        parts = remote_dir.strip("/").split("/")
-        built = ""
+        absolute = remote_dir.startswith("/")
+        parts = [part for part in remote_dir.strip("/").split("/") if part]
+        built = "/" if absolute else ""
         for part in parts:
-            if not part:
-                continue
-            built = f"{built}/{part}" if built else part
+            built = f"{built}{part}" if built.endswith("/") else f"{built}/{part}" if built else part
             try:
                 sftp.mkdir(built)
             except OSError:

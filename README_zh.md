@@ -202,6 +202,40 @@ sudo apt install xvfb
 - Linux 下使用 `lsusb` 检查是否存在 NVIDIA 设备，例如 `0955:7323`、`0955:7423`、`0955:7523`、`0955:7623` 或 `0955:7023`。
 - Windows 下确认 WSL2 和 usbipd-win 可用，并允许 USB attach 权限提示。
 
+### Windows 安装器下载 Python 时报证书错误
+
+0.2.0 的 `seeed-jetson-install-windows.exe` 用它打包进去的 Python TLS 栈下载 Python 安装包，在根证书库过旧的 Windows 10 或被代理做 TLS 拦截的机器上直接失败：
+
+```text
+[ERROR] Failed to download the Python installer: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate>
+```
+
+该 exe 的生成源码已从仓库移除，无法重建，请改用 PowerShell 安装脚本——它现在会自己把 Python 补上：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File seeed-jetson-install-windows.ps1
+```
+
+- 没有 Python 3.8+：脚本会下载 `python-3.11.9-amd64.exe`，用 `Get-FileHash` 校验固定 SHA256，静默按用户安装，然后重新探测 `%LOCALAPPDATA%\Programs\Python\Python31x`（静默安装不会刷新当前会话的 PATH）。
+- 下载走 `Invoke-WebRequest`（Windows 信任库 + 系统代理），失败再回退系统自带的 `curl.exe`，都不经过上面报错的那套 Python TLS 栈。
+- 离线或被限制：自己下好安装包，用参数传进去 `-PythonInstallerPath C:\Users\me\Downloads\python-3.11.9-amd64.exe`。
+- 公司代理：先 `netsh winhttp set proxy proxyhost:port`（或 *Internet 选项 > 连接 > 局域网设置*），再重新运行。
+
+### 安装器残留进程 / 再次运行没反应
+
+`seeed-jetson-install-windows.exe` 持有单实例互斥量（`Local\SeeedJetsonDevelopInstaller`）。如果上一次是在窗口隐藏、远程 shell 启动、或界面压根没出现的情况下结束，进程会继续挂着，之后每次启动都静默无反应。先清干净，再从正常桌面会话重试：
+
+```powershell
+tasklist /v /fi "imagename eq seeed-jetson-install-windows.exe"
+taskkill /im seeed-jetson-install-windows.exe /f
+```
+
+每次解包运行还会在 `%TEMP%` 留下 `_MEI*` 目录，可一并删除。从 SSH / 服务会话（session 0）启动没有可见桌面，窗口不会出现，请双击运行，或用「用户已登录时的交互式计划任务」启动；更推荐 `seeed-jetson-install-windows.ps1`，它在控制台里直接打印进度。
+
+### 解压出来的目录名和所选型号不一致
+
+压缩包的顶层目录以载板命名，而不是 SKU：`mfi_recomputer-mini-orin-nano-8g-j30-6.2-36.4.3.tar.gz` 解压出 `mfi_recomputer-orin-j40mini`，因为 reComputer mini J30 与 J40 共用同一载板固件包。下载与解压步骤按内容解析目录，因此目录名不同不代表下错固件。
+
 ### 远程工具不可用
 
 Jupyter、VS Code Server、远程桌面、应用市场远程安装、Skills 安装和 OTA 都依赖 SSH。请先在 **远程连接** 页面输入 Jetson IP、用户名和密码并连接成功。
