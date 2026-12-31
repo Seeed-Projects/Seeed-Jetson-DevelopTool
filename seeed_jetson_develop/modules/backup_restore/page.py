@@ -45,6 +45,7 @@ from seeed_jetson_develop.gui.theme import (
     make_card as _card,
     make_label as _lbl,
     make_log_view as _log_view,
+    make_section_header as _section,
     pt as _pt,
     show_error_message as _show_error,
     show_info_message as _show_info,
@@ -53,6 +54,7 @@ from seeed_jetson_develop.gui.theme import (
 )
 from seeed_jetson_develop.gui.widgets.toast_notification import Toast
 from seeed_jetson_develop.gui.widgets.loading_spinner import LoadingSpinner
+from seeed_jetson_develop.gui.widgets.empty_state_widget import EmptyStateWidget
 from seeed_jetson_develop.gui.widgets.page_base import PageBase
 from seeed_jetson_develop.resources import resolve_runtime_path
 
@@ -265,17 +267,95 @@ class BackupRestorePage(PageBase):
     def _build_content(self):
         content = self.get_content_layout()
 
+        # ══ 页面双层: overview(一个按钮 + 备份文件列表) / wizard(完整流程) ═
+        self._page_stack = QStackedWidget()
+        self._page_stack.setStyleSheet("background:transparent; border:none;")
+        content.addWidget(self._page_stack)
+
+        # ── Overview 页: 大「开始备份」按钮 + 备份文件列表 ─────────────
+        overview = QWidget()
+        ov_lay = QVBoxLayout(overview)
+        ov_lay.setContentsMargins(0, 0, 0, 0)
+        ov_lay.setSpacing(_pt(16))
+
+        ov_card = _card(12)
+        ov_card_lay = QVBoxLayout(ov_card)
+        ov_card_lay.setContentsMargins(_pt(22), _pt(20), _pt(22), _pt(20))
+        ov_card_lay.setSpacing(_pt(10))
+        ov_card_lay.addWidget(_section(
+            _tt("backup.overview.title"),
+            _tt("backup.overview.subtitle"),
+        ))
+        start_btn = _btn(_tt("backup.overview.start"), primary=True)
+        start_btn.setToolTip(_tt("backup.overview.start_hint"))
+        start_btn.setMinimumHeight(_pt(48))
+        start_btn.clicked.connect(self._enter_wizard)
+        ov_card_lay.addWidget(start_btn)
+        ov_lay.addWidget(ov_card)
+
+        # 备份文件列表卡: 每行 info + [还原][打包BSP][删除], 吃满剩余高度
+        list_card = _card(12)
+        list_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        list_lay = QVBoxLayout(list_card)
+        list_lay.setContentsMargins(_pt(22), _pt(18), _pt(22), _pt(18))
+        list_lay.setSpacing(_pt(12))
+        list_lay.addWidget(_lbl(_tt("backup.list.card_title"), 15, C_TEXT, bold=True))
+        self._sets_scroll = QScrollArea()
+        self._sets_scroll.setWidgetResizable(True)
+        self._sets_scroll.setFrameShape(QFrame.NoFrame)
+        self._sets_scroll.setStyleSheet(
+            "QScrollArea{background:transparent;} QScrollArea>QWidget>QWidget{background:transparent;}")
+        self._sets_scroll.setMinimumHeight(_pt(120))
+        self._sets_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._sets_container = QWidget()
+        self._sets_container.setStyleSheet("background:transparent;")
+        self._sets_layout = QVBoxLayout(self._sets_container)
+        self._sets_layout.setContentsMargins(0, 0, _pt(6), 0)
+        self._sets_layout.setSpacing(_pt(8))
+        self._sets_layout.addStretch()
+        self._sets_scroll.setWidget(self._sets_container)
+        list_lay.addWidget(self._sets_scroll, 1)
+        self._sets_empty = EmptyStateWidget(
+            title=_tt("backup.list.empty_title"),
+            subtitle=_tt("backup.list.empty"),
+            icon_type="box",
+        )
+        list_lay.addWidget(self._sets_empty, 1)
+        ov_lay.addWidget(list_card, 1)
+
+        # 无备份时也撑满: card 即可, 不需要底部 stretch 吸走空间
+        ov_lay.addStretch(0)
+        self._page_stack.addWidget(overview)
+
+        # ── Wizard 页: 原始完整流程 (准备 → 配置 → 执行) ──────────────
+        wizard_page = QWidget()
+        wizard_lay_root = QVBoxLayout(wizard_page)
+        wizard_lay_root.setContentsMargins(0, 0, 0, 0)
+        wizard_lay_root.setSpacing(_pt(10))
+
+        # ── 顶部出口: step0 没有「上一步」, 误入向导时必须能退回总览 ────
+        wiz_top = QHBoxLayout()
+        wiz_top.setContentsMargins(0, 0, 0, 0)
+        wiz_top.setSpacing(_pt(8))
+        self._back_btn = _btn(_tt("backup.overview.back"), small=True)
+        self._back_btn.setToolTip(_tt("backup.overview.back_hint"))
+        self._back_btn.clicked.connect(self._back_to_overview)
+        wiz_top.addWidget(self._back_btn)
+        wiz_top.addStretch()
+        wizard_lay_root.addLayout(wiz_top)
+
         # ── 步骤指示卡: 准备 → 配置 → 执行 ─────────────────────────────
         wizard_card = _pin_height(_card(12))
         wizard_lay = QVBoxLayout(wizard_card)
         wizard_lay.setContentsMargins(0, 0, 0, 0)
         self._step_indicator = StepIndicator([_tt(k) for k in _SECTION_STEPS])
         wizard_lay.addWidget(self._step_indicator)
-        content.addWidget(wizard_card)
+        wizard_lay_root.addWidget(wizard_card)
 
         # ── 内容栈: 一次只显示一步 ─────────────────────────────────────
         self._stack = _AdaptiveStackedWidget()
         self._stack.setStyleSheet("background:transparent; border:none;")
+        wizard_lay_root.addWidget(self._stack)
 
         # ══ step0: 准备 ═════════════════════════════════════════════════
         step0 = _pin_height(QWidget())
@@ -563,6 +643,9 @@ class BackupRestorePage(PageBase):
         self._backup_btn.clicked.connect(lambda: self._start("backup"))
         self._restore_btn = _btn(_tt("backup.run.restore"), danger=True)
         self._restore_btn.clicked.connect(lambda: self._start("restore"))
+        self._massflash_btn = _btn(_tt("backup.run.massflash"))
+        self._massflash_btn.setToolTip(_tt("backup.run.massflash_hint"))
+        self._massflash_btn.clicked.connect(lambda: self._start("massflash"))
         self._stop_btn = _btn(_tt("backup.run.stop"))
         self._stop_btn.setEnabled(False)
         self._stop_btn.clicked.connect(self._stop)
@@ -570,6 +653,7 @@ class BackupRestorePage(PageBase):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(_pt(10))
         btn_row.addWidget(self._backup_btn)
+        btn_row.addWidget(self._massflash_btn)
         btn_row.addWidget(self._restore_btn)
         btn_row.addWidget(self._stop_btn)
         btn_row.addStretch()
@@ -606,19 +690,21 @@ class BackupRestorePage(PageBase):
         s2_lay.addLayout(s2_nav)
         self._stack.addWidget(step2)
 
-        content.addWidget(self._stack)
+        wizard_lay_root.addWidget(self._stack)
+        wizard_lay_root.addStretch()
 
-        self._stack.sync_height()
-
-        # ── 日志: 常驻栈外, 准备与执行两阶段都需 streaming ─────────────
+        # ── 日志 (向导页底部, 准备与执行两阶段都需 streaming) ──────────
         self._log_view = _log_view(read_only=True, min_height=200)
         self._log_view.setVisible(False)
         self._log_toggle = _btn(_tt("backup.prepare.show_details"), small=True)
         self._log_toggle.clicked.connect(self._toggle_log_view)
-        content.addWidget(self._log_toggle)
-        content.addWidget(self._log_view)
-        # 底部 stretch 吸收多余空间: 卡片全部顶对齐, 间距恒定不漂移
-        content.addStretch()
+        wizard_lay_root.addWidget(self._log_toggle)
+        wizard_lay_root.addWidget(self._log_view)
+
+        wizard_page.setLayout(wizard_lay_root)
+        self._page_stack.addWidget(wizard_page)
+        self._page_stack.setCurrentWidget(overview)
+        self._stack.sync_height()
 
         # 初始化状态
         self._populate_versions()
@@ -765,6 +851,28 @@ class BackupRestorePage(PageBase):
     def _goto_step(self, idx: int):
         self._stack.setCurrentIndex(idx)
         self._step_indicator.set_current(idx)
+
+    def _enter_wizard(self):
+        """总览 → 原始向导 (回到第一步准备)。"""
+        self._goto_step(0)
+        self._page_stack.setCurrentWidget(self._page_stack.widget(1))
+        # 向导内容比总览高: 不回到顶部会把「返回总览」和步骤条滚出视口
+        self._scroll.verticalScrollBar().setValue(0)
+
+    def _back_to_overview(self):
+        """向导 → 总览 (任务结束/用户手动返回)。"""
+        self._page_stack.setCurrentWidget(self._page_stack.widget(0))
+        self._refresh_backup_sets()
+        self._refresh_run_buttons()
+        self._scroll.verticalScrollBar().setValue(0)
+
+    def _set_back_enabled(self, enabled: bool):
+        """返回总览按钮: 有任务在跑时禁用 —— 日志/进度/停止键都在向导页内,
+        放行会让用户失去唯一的取消与控制视图。"""
+        self._back_btn.setEnabled(enabled)
+        self._back_btn.setToolTip(
+            _tt("backup.overview.back_hint") if enabled
+            else _tt("backup.overview.back_busy"))
 
     def _go_prev(self):
         cur = self._stack.currentIndex()
@@ -945,6 +1053,7 @@ class BackupRestorePage(PageBase):
         if not running:
             self._downloads_done = False
         self._prepare_btn.setEnabled(not running)
+        self._set_back_enabled(not running)
         self._stop_prepare_btn.setEnabled(running)
         self._prepare_spinner.setVisible(running)
         if not running:
@@ -1001,9 +1110,34 @@ class BackupRestorePage(PageBase):
 
         device = self._device_edit.text().strip() or _DEFAULT_DEVICE
 
+        # massflash 打包强依赖树内 kernel_flash 工具链 (minimal 装配不带),
+        # 启动前先预检, 避免空跑 30 分钟才在脚本侧报错
+        if mode == "massflash":
+            kf = Path(l4t_dir) / "tools/kernel_flash/l4t_initrd_flash.sh"
+            boot = Path(l4t_dir) / "bootloader"
+            if not kf.is_file() or not boot.is_dir():
+                _show_warning(
+                    self,
+                    _tt("backup.massflash.tool_missing_title"),
+                    _tt("backup.massflash.tool_missing_msg", path=l4t_dir),
+                )
+                return
+            if not self._images_dir():
+                _show_warning(
+                    self,
+                    _tt("backup.run.not_recovery_title"),
+                    _tt("backup.massflash.no_backup_msg"),
+                )
+                return
+
         # 勾选了"等待 Recovery"时, 先立即探测设备是否已在 Recovery,
-        # 不在则直接提醒, 不启动流程 (避免空跑/60s 后才报超时)
-        if self._wait_apx_cb.isChecked() and not self._device_in_recovery():
+        # 不在则直接提醒, 不启动流程 (避免空跑/60s 后才报超时)。
+        # 只有需要设备引导 initrd 的流程才拦: 备份/还原。
+        # 打包 massflash 走 l4t_initrd_flash.sh --no-flash, 纯读本机备份镜像
+        # 生成 mfi_*.tar.gz, 设备不在 Recovery 也能打包 (烧录才需要);
+        # cleanup 只删本机树内产物, 同样无需设备。
+        if mode in ("backup", "restore") and self._wait_apx_cb.isChecked() \
+                and not self._device_in_recovery():
             _show_warning(
                 self,
                 _tt("backup.run.not_recovery_title"),
@@ -1028,10 +1162,10 @@ class BackupRestorePage(PageBase):
         self._set_running(True)
 
         source_dir = ""
-        if mode == "restore":
+        if mode in ("restore", "massflash"):
             sel = self._backup_source_combo.currentText().strip()
             src = str(self._backup_source_combo._data.get(sel, "") or "")
-            # 第一项就是 images 本身, 直接默认恢复; 仅历史子目录才传 --source
+            # 第一项就是 images 本身, 直接默认; 仅历史子目录才传 --source
             if src and src != (self._images_dir() or ""):
                 source_dir = src
 
@@ -1041,7 +1175,7 @@ class BackupRestorePage(PageBase):
             board=board,
             l4t_dir=l4t_dir,
             device=device,
-            wait_apx=self._wait_apx_cb.isChecked(),
+            wait_apx=self._wait_apx_cb.isChecked() and mode in ("backup", "restore"),
             sudo_pass=sudo_pass,
             source_dir=source_dir,
         )
@@ -1057,6 +1191,8 @@ class BackupRestorePage(PageBase):
     def _set_running(self, running: bool):
         self._backup_btn.setEnabled(not running)
         self._restore_btn.setEnabled(not running)
+        self._massflash_btn.setEnabled(not running)
+        self._set_back_enabled(not running)
         # 备份/恢复进行中, 一键准备不可并行
         self._prepare_btn.setEnabled(not running)
         self._stop_prepare_btn.setEnabled(False)
@@ -1070,39 +1206,139 @@ class BackupRestorePage(PageBase):
     def _append_log(self, line: str):
         self._log_view.append(line)
 
-    def _toggle_log_view(self):
-        self._log_view.setVisible(not self._log_view.isVisible())
+    def _log_tail(self, n: int = 14) -> str:
+        """最近 n 行日志（失败时带入错误对话框，避免原因被折叠日志吞掉）。"""
+        lines = self._log_view.toPlainText().strip().splitlines()
+        return "\n".join(lines[-n:]) if lines else ""
+
+    def _set_log_visible(self, visible: bool):
+        self._log_view.setVisible(visible)
         self._log_toggle.setText(
-            _tt("backup.prepare.hide_details") if self._log_view.isVisible() else _tt("backup.prepare.show_details")
+            _tt("backup.prepare.hide_details") if visible else _tt("backup.prepare.show_details")
         )
+
+    def _toggle_log_view(self):
+        self._set_log_visible(not self._log_view.isVisible())
 
     def _on_finished(self, mode: str, ok: bool, msg: str):
         self._set_running(False)
         # 任务结束后立刻刷新备份集下拉: 备份刚落盘时 combo 还是旧列表
         self._refresh_backup_sets()
+        # 打包/清理按钮状态跟随产物: 备份完 → 可打包; 清理完 → 需重新备份
+        self._refresh_run_buttons()
         if ok:
             self._status_badge.setVisible(True)
             self._status_badge.set_status("ok", _tt("backup.status.ok"))
             if mode == "backup":
                 text = _tt("backup.run.backup_done", path=self._images_dir() or "—")
+            elif mode == "massflash":
+                text = _tt("backup.run.massflash_done", path=self._massflash_pkg_path() or "—")
             else:
                 text = _tt("backup.run.restore_done")
             self._last_result_lbl.setText("✓ " + text)
             self._last_result_lbl.show()
             # 只存 key+参数, 显示时按当前语言重新翻译, 避免残留旧语言文本
+            if mode == "massflash":
+                result_path = self._massflash_pkg_path() or ""
+            else:
+                result_path = self._images_dir() or ""
             set_backup_state(last_result_mode=mode,
-                             last_result_path=self._images_dir() or "")
+                             last_result_path=result_path)
             self._append_log("")
             self._append_log("  ── " + _tt("backup.status.ok") + " ──")
             self._append_log(" " + text)
             _show_info(self, _tt("backup.run.success_title"), text)
+            # 备份完成 → 询问是否立即打包成 massflash BSP (设备还在 Recovery)
+            if mode == "backup":
+                answer = _ask_question(
+                    self,
+                    _tt("backup.massflash.ask_title"),
+                    _tt("backup.massflash.ask_msg"),
+                    buttons=QMessageBox.Yes | QMessageBox.No,
+                )
+                if answer == QMessageBox.Yes:
+                    self._start("massflash")
+                    return
+            # massflash 打包完成 → 镜像集仍保留, 询问客户是否删除以省空间
+            if mode == "massflash":
+                answer = _ask_question(
+                    self,
+                    _tt("backup.massflash.keep_images_title"),
+                    _tt("backup.massflash.keep_images_msg",
+                        pkg=self._massflash_pkg_path() or "—",
+                        img=self._images_dir() or "—"),
+                    buttons=QMessageBox.Yes | QMessageBox.No,
+                )
+                if answer == QMessageBox.Yes:
+                    self._start("cleanup")
+                    return
         else:
             self._status_badge.setVisible(True)
             self._status_badge.set_status("error", _tt("backup.status.error"))
             if msg != "Cancelled":
+                # 弹窗只带 exit code 不足以定位问题: 追加最近日志,
+                # 并展开默认折叠的日志视图, 让具体失败原因直接可见。
+                tail = self._log_tail()
+                detail = f"{msg}\n\n{tail}" if tail else msg
                 _show_error(self, _tt("backup.run.failed_title"),
-                            _tt("backup.run.failed_msg", detail=msg))
+                            _tt("backup.run.failed_msg", detail=detail))
+                self._set_log_visible(True)
+            # 失败/取消: 停留在当前执行页并保留日志, 不自动跳回
+            # 总览页 —— 跳走会把刚展开的日志连同 wizard 一起隐藏,
+            # 用户没机会看完失败原因。
+            self._thread = None
+            return
         self._thread = None
+        self._back_to_overview()
+
+    def _massflash_pkg_path(self) -> str | None:
+        """Latest massflash BSP package (mfi_*.tar.gz) produced under L4T_DIR."""
+        if not self._l4t_dir:
+            return None
+        l4t = Path(self._l4t_dir)
+        cands = []
+        try:
+            cands = sorted(
+                (p for p in l4t.glob("mfi_*.tar.gz") if p.is_file()),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            pass
+        return str(cands[0]) if cands else None
+
+    def _has_backup_images(self) -> bool:
+        """True when a complete backup exists (map + ≥1 image under images).
+
+        官方 l4t_backup_restore.sh 产物为 nvme0n1pX_bak.img / nvme0n1p1.tar.zst /
+        QSPI0.img, 没有名为 system.img 的文件 —— 完整性以 nvpartitionmap.txt
+        (全部分区备份完成才写入) + 至少一个镜像为准, 与 wrapper 一致。
+        """
+        img = self._images_dir()
+        if not img:
+            return False
+        d = Path(img)
+        if not (d / "nvpartitionmap.txt").is_file():
+            return False
+        try:
+            return any(
+                p.is_file() and p.name != "nvpartitionmap.txt"
+                for p in d.iterdir()
+            )
+        except OSError:
+            return False
+
+    def _refresh_run_buttons(self):
+        """打包按钮状态跟随备份产物: 需要已有备份 + 树内 kernel_flash/bootloader。"""
+        has_backup = self._has_backup_images()
+
+        kf_ok = False
+        if self._l4t_dir and is_valid_l4t_dir(self._l4t_dir):
+            l4t = Path(self._l4t_dir)
+            kf_ok = (l4t / "tools/kernel_flash/l4t_initrd_flash.sh").is_file() \
+                and (l4t / "bootloader").is_dir()
+
+        self._massflash_btn.setEnabled(has_backup and kf_ok)
 
     def _images_dir(self) -> str | None:
         if not self._l4t_dir:
@@ -1145,28 +1381,105 @@ class BackupRestorePage(PageBase):
         return need
 
     def _refresh_backup_sets(self):
-        """备份集列表: 第一项为当前 images (默认选中), 其后为历史备份集子目录。
+        """刷新总览备份文件列表 + 向导恢复源 combo。
 
-        条目显示 板型 · 备份时间 · 大小 (取自 nvpartitionmap.txt), 完整路径存 data。
+        备份集 = images 镜像集 (未打包) + L4T_DIR 下 mfi_*.tar.gz BSP 包
+        (打包后的最终产物)。每行: 板型 · 时间 · 大小 + 操作。
+        mfi 包行: [还原(烧录)] [删除]; images 集行: [还原] [打包BSP] [删除]。
         """
+        # 清空 combo
         self._backup_source_combo.clear()
+        # 清空总览列表行 (layout 里除 stretch 外的 widget)
+        while self._sets_layout.count() > 1:
+            item = self._sets_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
         img = self._images_dir()
-        if not img:
-            return
         boards = tuple(self._board_combo._items or ())
-        # images 根有 map 才作为「最新备份」列出; 已归档后根是空的, 只列归档集
-        if (Path(img) / "nvpartitionmap.txt").is_file():
-            self._backup_source_combo.addItem(self._backup_set_label(str(img), boards), data=str(img))
-        try:
-            subs = sorted(
-                (p for p in Path(img).iterdir()
-                 if p.is_dir() and (p / "nvpartitionmap.txt").is_file()),
-                key=lambda p: p.stat().st_mtime, reverse=True,
-            )
-        except OSError:
-            subs = []
-        for s in subs:
-            self._backup_source_combo.addItem(self._backup_set_label(str(s), boards), data=str(s))
+        sets: list[str] = []
+        if self._l4t_dir:
+            try:
+                l4t = Path(self._l4t_dir)
+                pkgs = sorted(
+                    (str(p) for p in l4t.glob("mfi_*.tar.gz") if p.is_file()),
+                    key=lambda s: Path(s).stat().st_mtime,
+                    reverse=True,
+                )
+                sets += pkgs
+            except OSError:
+                pass
+        if img:
+            # images 根有 map 才作为「未打包备份」列出; 已归档后根是空的, 只列归档集
+            if (Path(img) / "nvpartitionmap.txt").is_file():
+                sets.append(str(img))
+            try:
+                subs = sorted(
+                    (p for p in Path(img).iterdir()
+                     if p.is_dir() and (p / "nvpartitionmap.txt").is_file()),
+                    key=lambda p: p.stat().st_mtime, reverse=True,
+                )
+            except OSError:
+                subs = []
+            sets += [str(s) for s in subs]
+
+        if not sets:
+            self._sets_empty.show()
+            self._sets_scroll.hide()
+            return
+
+        self._sets_empty.hide()
+        self._sets_scroll.show()
+
+        # 选中项: 默认第一个 (最新); 保留上次选择
+        current = getattr(self, "_selected_backup_set", "")
+        if current not in sets:
+            current = sets[0]
+        self._selected_backup_set = current
+
+        from functools import partial
+        images_root = self._images_dir() or ""
+        kf_ok = False
+        if self._l4t_dir and is_valid_l4t_dir(self._l4t_dir):
+            l4t = Path(self._l4t_dir)
+            kf_ok = (l4t / "tools/kernel_flash/l4t_initrd_flash.sh").is_file() \
+                and (l4t / "bootloader").is_dir()
+        for idx, s in enumerate(sets):
+            is_pkg = s.endswith(".tar.gz")
+            label_text = self._backup_set_label(s, boards)
+            # combo 同步 (向导内还原/打包源)
+            self._backup_source_combo.addItem(label_text, data=s)
+            # 总览行
+            row = _card(8)
+            row_lay = QHBoxLayout(row)
+            row_lay.setContentsMargins(_pt(14), _pt(10), _pt(14), _pt(10))
+            row_lay.setSpacing(_pt(10))
+            if s == self._selected_backup_set:
+                current_badge = StatusBadge(_tt("backup.list.current"), "ok")
+                row_lay.addWidget(current_badge)
+            label = _lbl(label_text, 12, C_TEXT)
+            label.setWordWrap(True)
+            row_lay.addWidget(label, 1)
+            restore_btn = _btn(_tt("backup.list.restore"), small=True, danger=True)
+            restore_btn.setToolTip(
+                _tt("backup.list.restore_pkg_hint") if is_pkg
+                else _tt("backup.list.restore_hint"))
+            restore_btn.clicked.connect(partial(self._select_set_and_restore, s))
+            row_lay.addWidget(restore_btn)
+            # mfi 包已是最终 BSP, 不再提供打包按钮; images 集可打包
+            if not is_pkg:
+                pkg_btn = _btn(_tt("backup.list.package"), small=True)
+                pkg_btn.setToolTip(_tt("backup.list.package_hint"))
+                pkg_btn.setEnabled(kf_ok)
+                pkg_btn.clicked.connect(partial(self._select_set_and_package, s, label_text))
+                row_lay.addWidget(pkg_btn)
+            # 删除该备份集
+            del_btn = _btn(_tt("backup.list.delete"), small=True, danger=True)
+            del_btn.setToolTip(_tt("backup.list.delete_hint"))
+            del_btn.clicked.connect(partial(self._delete_backup_set, s))
+            row_lay.addWidget(del_btn)
+            self._sets_layout.insertWidget(self._sets_layout.count() - 1, row)
 
         # 更新容量要求提示 (从备份清单计算需要的最小容量)
         need_sectors = self._required_capacity_sectors(img)
@@ -1177,15 +1490,76 @@ class BackupRestorePage(PageBase):
         else:
             self._capacity_hint_lbl.setText(_tt("backup.task.capacity_generic"))
 
+    def _select_set_and_restore(self, src: str):
+        """点击列表行「还原」: 选中该备份集并启动还原 (仍停在总览, 日志可展开)。"""
+        self._selected_backup_set = src
+        self._backup_source_combo.setCurrentText(self._backup_set_label(src, tuple(self._board_combo._items or ())))
+        self._start("restore")
+
+    def _select_set_and_package(self, src: str, label_text: str):
+        """点击列表行「打包BSP」: 选中该备份集并打包成 massflash (历史集经 --source)。"""
+        self._selected_backup_set = src
+        self._backup_source_combo.setCurrentText(label_text)
+        self._start("massflash")
+
+    def _delete_backup_set(self, src: str):
+        """删除一个备份集 (确认后移除其镜像文件/目录)。"""
+        import shutil
+        label = self._backup_set_label(src, tuple(self._board_combo._items or ()))
+        answer = _ask_question(
+            self,
+            _tt("backup.delete.title"),
+            _tt("backup.delete.msg", label=label),
+            buttons=QMessageBox.Yes | QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        d = Path(src)
+        try:
+            if d.is_file() and d.name.endswith(".tar.gz"):
+                # mfi BSP 包: 直接删除文件
+                d.unlink(missing_ok=True)
+            elif d.is_dir() and d.name != "images":
+                # 历史归档子目录: 整体删除
+                shutil.rmtree(d)
+            elif d.is_dir():
+                # images 根: 只删根层文件与 map, 保留目录结构
+                for f in d.iterdir():
+                    if f.is_file():
+                        f.unlink(missing_ok=True)
+            self._refresh_backup_sets()
+            Toast.info(self, _tt("backup.delete.done", label=label))
+        except OSError as e:
+            _show_error(self, _tt("backup.delete.failed_title"),
+                        _tt("backup.delete.failed_msg", detail=str(e)))
+
     @staticmethod
-    def _backup_set_label(img_dir: str, boards: tuple = ()) -> str:
+    def _backup_set_label(src: str, boards: tuple = ()) -> str:
         """备份集可读标签: 板型 · 备份时间 · 大小。
 
-        板型: 用已知板型列表 (recomputer-orin-j401 等名字本身含 '-') 对
-        board_spec 行做子串匹配; 无匹配/解析失败回退目录名, 条目永不空。
-        时间取 map 文件 mtime, 大小按文件 stat 求和 (不遍历子目录, 快)。
+        - mfi BSP 包 (mfi_<board>.tar.gz): 板型取自文件名, 时间/大小取文件 stat;
+          前缀 [BSP] 与 images 镜像集区分 (同名集可能同时存在, combo 以文本为键)。
+        - images 集: 板型用已知板型列表对 board_spec 做子串匹配, 时间取 map
+          mtime, 大小按文件 stat 求和。解析失败回退目录名, 条目永不空。
         """
-        map_file = Path(img_dir) / "nvpartitionmap.txt"
+        import time
+        p = Path(src)
+        if p.is_file() and p.name.endswith(".tar.gz"):
+            # mfi_recomputer-orin-j401.tar.gz → recomputer-orin-j401
+            board = p.name[len("mfi_"):-len(".tar.gz")]
+            try:
+                mtime = p.stat().st_mtime
+                size = p.stat().st_size
+            except OSError:
+                mtime, size = 0.0, 0
+            parts = [f"[BSP] {board or p.name}"]
+            if mtime:
+                parts.append(time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime)))
+            if size:
+                parts.append(f"{size / 1024**3:.1f}G")
+            return " · ".join(parts)
+
+        map_file = p / "nvpartitionmap.txt"
         board = ""
         mtime = 0.0
         try:
@@ -1199,13 +1573,11 @@ class BackupRestorePage(PageBase):
             mtime = map_file.stat().st_mtime
         except OSError:
             pass
-        import time
-        parts = [board or Path(img_dir).name]
+        parts = [board or p.name]
         if mtime:
             parts.append(time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime)))
         try:
-            size = sum(p.stat().st_size for p in Path(img_dir).iterdir()
-                       if p.is_file())
+            size = sum(f.stat().st_size for f in p.iterdir() if f.is_file())
             if size:
                 parts.append(f"{size / 1024**3:.1f}G")
         except OSError:

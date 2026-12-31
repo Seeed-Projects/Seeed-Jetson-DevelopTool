@@ -20,7 +20,10 @@
 #   BSP_ROOT       工作区根目录 (等效 --root; 打包进应用后脚本目录只读)
 #   SUDO_PASS      sudo 密码 (可选, 无则用普通 sudo)
 #
-# --minimal: 跳过内核源码与工具链 (备份/恢复不需要, 可省约 1GB 下载)。
+# --minimal: 跳过内核源码与工具链 (备份/恢复/打包不需要, 可省约 1GB 下载)。
+# 注意: 即使 --minimal, 树内也会保留 tools/kernel_flash 与 bootloader ——
+#   massflash 打包 (l4t_initrd_flash.sh --use-backup-image --massflash 5)
+#   依赖它们, 二者来自 NVIDIA 底包 (不占额外下载)。
 # =============================================================================
 set -euo pipefail
 
@@ -35,6 +38,7 @@ ROOT="${BSP_ROOT:-}"
 SKIP_DOWNLOAD=0
 USE_PROXY=1
 DO_MINIMAL=0
+BUILD_KERNEL=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -42,6 +46,7 @@ while [[ $# -gt 0 ]]; do
         --no-proxy)      USE_PROXY=0; shift ;;
         --root)          ROOT="$2"; shift 2 ;;
         --minimal)       DO_MINIMAL=1; shift ;;
+        --build-kernel)  BUILD_KERNEL=1; DO_MINIMAL=0; shift ;;  # 编译内核需完整工具链
         *)               shift ;;   # 位置参数 [R<ver>] 已在上面消费
     esac
 done
@@ -76,6 +81,7 @@ C_GREEN=$'\e[32m'; C_YELLOW=$'\e[33m'; C_RED=$'\e[31m'; C_RESET=$'\e[0m'
 ok()   { printf '%s✓%s %s\n' "${C_GREEN}" "${C_RESET}" "$1"; }
 warn() { printf '%s!%s %s\n' "${C_YELLOW}" "${C_RESET}" "$1"; }
 err()  { printf '%s✗%s %s\n' "${C_RED}" "${C_RESET}" "$1"; }
+die()  { err "$1"; exit 1; }
 section() { printf '\n========== %s ==========\n' "$1"; }
 progress() { echo "[PROGRESS] $1 $2 $3"; }
 
@@ -221,18 +227,33 @@ else
         rmdir "${REPOS_DIR}/Linux_for_Tegra"
     fi
     echo "克隆 Seeed-Studio/Linux_for_Tegra (分支 ${BRANCH}) ..."
-    git_clone() {
-        git clone --depth=1 --filter=blob:none -b "${BRANCH}" \
-            https://github.com/Seeed-Studio/Linux_for_Tegra.git "$1"
+    CLONE_DEST="${REPOS_DIR}/Linux_for_Tegra"
+    clone_once() {
+        # 显式走 detect_proxy 的 HTTP 代理: 继承系统 ALL_PROXY=socks 时
+        # git clone 的 checkout 阶段会挂起 (blob 拉取失败, 目录半成品)。
+        if [[ -n "${PROXY}" ]]; then
+            git -c "http.proxy=${PROXY}" -c "https.proxy=${PROXY}" \
+                clone --depth=1 --filter=blob:none -b "${BRANCH}" \
+                https://github.com/Seeed-Studio/Linux_for_Tegra.git "${CLONE_DEST}"
+        else
+            git clone --depth=1 --filter=blob:none -b "${BRANCH}" \
+                https://github.com/Seeed-Studio/Linux_for_Tegra.git "${CLONE_DEST}"
+        fi
     }
-    if [[ -n "${PROXY}" ]] && ! git_clone "${REPOS_DIR}/Linux_for_Tegra" 2>/dev/null; then
-        echo "直连失败，走代理 ..."
-        git -c http.proxy="${PROXY}" clone --depth=1 --filter=blob:none -b "${BRANCH}" \
-            https://github.com/Seeed-Studio/Linux_for_Tegra.git "${REPOS_DIR}/Linux_for_Tegra"
-    elif [[ -z "${PROXY}" ]]; then
-        git_clone "${REPOS_DIR}/Linux_for_Tegra"
+    # clone 成功 ≠ checkout 成功 (--filter=blob:none 需按 blob 拉取; socks 代理
+    # 下常半途失败, 目录在但文件缺失)。校验: HEAD 可解析且关键文件存在。
+    if ! clone_once; then
+        echo "克隆失败，重试 ..."
+        rm -rf "${CLONE_DEST}"
+        clone_once
     fi
-    git -C "${REPOS_DIR}/Linux_for_Tegra" config http.proxy "${PROXY}" 2>/dev/null || true
+    if ! ( git -C "${CLONE_DEST}" rev-parse --verify HEAD >/dev/null 2>&1 \
+           && [[ -f "${CLONE_DEST}/README.md" ]] \
+           && [[ -d "${CLONE_DEST}/tools" ]] ); then
+        err "Seeed 仓库检出不完整 (HEAD 或关键目录缺失), 请检查网络/代理后重试"
+        exit 2
+    fi
+    git -C "${CLONE_DEST}" config http.proxy "${PROXY}" 2>/dev/null || true
     ok "Seeed 仓库就绪"
 fi
 progress 1 5 "BSP 仓库就绪"
@@ -337,6 +358,135 @@ for row in 'console 5 1 600' 'null 1 3 666' 'zero 1 5 666' 'full 1 7 666' \
 done
 " 2>/dev/null || warn "rootfs/dev 设备节点补齐失败(不影响已在盘上的树)"
 ok "rootfs/dev 设备节点已校验"
+
+# ---------- 6.7 确保 massflash 打包工具在树内 (kernel_flash + bootloader) ----------
+# 树可能由旧版脚本/手工裁剪而成, 只留 rootfs+backup_restore, 缺打包工具。
+# l4t_initrd_flash.sh --use-backup-image --massflash 5 依赖 tools/kernel_flash
+# 与 bootloader, 二者来自 NVIDIA 底包 (L4T_BASE), 补齐不产生额外下载。
+BASE_FOR_TOOLS="${DOWNLOADS}/${VERSION}/Linux_for_Tegra"
+if [[ ! -x "${BSP_TREE}/tools/kernel_flash/l4t_initrd_flash.sh" || ! -d "${BSP_TREE}/bootloader" ]]; then
+    if [[ -d "${BASE_FOR_TOOLS}/tools/kernel_flash" || -d "${BASE_FOR_TOOLS}/bootloader" ]]; then
+        warn "树缺少 massflash 打包工具 (kernel_flash/bootloader), 从 NVIDIA 底包补齐 ..."
+        [[ -d "${BSP_TREE}/tools/kernel_flash" ]] || { sudorun mkdir -p "${BSP_TREE}/tools"; sudorun cp -a "${BASE_FOR_TOOLS}/tools/kernel_flash" "${BSP_TREE}/tools/"; ok "补齐 tools/kernel_flash" ; }
+        [[ -d "${BSP_TREE}/bootloader" ]] || { sudorun cp -a "${BASE_FOR_TOOLS}/bootloader" "${BSP_TREE}/"; ok "补齐 bootloader" ; }
+        [[ -f "${BSP_TREE}/flash.sh" ]] || { sudorun cp -a "${BASE_FOR_TOOLS}/flash.sh" "${BSP_TREE}/"; ok "补齐 flash.sh" ; }
+        # kernel 仅保留打包需要的最小集合即可, 从底包整体拷贝最稳 (含 Image/dtb)
+        [[ -d "${BSP_TREE}/kernel" ]] || { sudorun cp -a "${BASE_FOR_TOOLS}/kernel" "${BSP_TREE}/"; ok "补齐 kernel/" ; }
+    else
+        warn "NVIDIA 底包不存在 (${BASE_FOR_TOOLS}), 跳过 kernel_flash 补齐; 如需打包请先完整装配"
+    fi
+fi
+
+# ---------- 6.8 编译 Seeed 内核 (可选: --build-kernel) ----------
+# 备份/还原本身不需要编译; 但打包 BSP 时 boot.img 用树内 kernel,
+# 不编译则带的是 NVIDIA 原厂 Image (缺 Seeed 内核补丁)。
+#
+# 做法 (对齐 Seeed wiki, 并适配本机可获取的源码):
+#   1) 从 public_sources.tbz2 解出完整 NVIDIA 内核源码
+#   2) 叠加 Seeed 仓库的 kernel 覆盖层 (98 个文件, 含驱动修改)
+#   3) OOT 源码齐备 → 走官方 nvbuild.sh 全量构建; 缺失 → 只编 Image (打包足够)
+if (( BUILD_KERNEL )); then
+    section "编译 Seeed 内核"
+    SRC_DIR="${BSP_TREE}/source"
+    REPO_SRC="${REPOS_DIR}/Linux_for_Tegra/source"
+    [[ -f "${SRC_DIR}/kernel_src_build_env.sh" ]] \
+        || die "缺少 ${SRC_DIR}/kernel_src_build_env.sh (仓库未装配完整)"
+
+    TC="${TOOLCHAIN_DIR}/aarch64--glibc--stable-2022.08-1"
+    [[ -x "${TC}/bin/aarch64-buildroot-linux-gnu-gcc" ]] \
+        || die "工具链缺失: ${TC} (请用完整装配, 勿用 --minimal)"
+
+    # ---- 1) 完整内核源码 (工作树自带 <100MB 说明只是覆盖层骨架) ----
+    KSRC_J="${SRC_DIR}/kernel/kernel-jammy-src"
+    ks_mb=$(du -sm "${KSRC_J}" 2>/dev/null | cut -f1 || echo 0)
+    if [[ "${ks_mb:-0}" -lt 100 ]]; then
+        ARCHIVE="${DOWNLOADS}/${VERSION}/public_sources.tbz2"
+        [[ -f "${ARCHIVE}" ]] \
+            || die "缺少 ${ARCHIVE}; 编译内核需完整下载 (不要用 --skip-download)"
+        echo "解压完整内核源码 (public_sources) ..."
+        TMPK="$(mktemp -d)"
+        tar -xjf "${ARCHIVE}" -C "${TMPK}" Linux_for_Tegra/source/kernel_src.tbz2 \
+            || die "public_sources 中缺少 kernel_src.tbz2"
+        tar -xjf "${TMPK}/Linux_for_Tegra/source/kernel_src.tbz2" -C "${TMPK}/" \
+            || die "kernel_src.tbz2 解压失败"
+        FULL="$(find "${TMPK}" -maxdepth 4 -type d -name kernel-jammy-src | head -1)"
+        [[ -n "${FULL}" ]] || die "kernel_src.tbz2 中未找到 kernel-jammy-src"
+        mkdir -p "$(dirname "${KSRC_J}")"
+        rm -rf "${KSRC_J}"
+        cp -a "${FULL}" "${KSRC_J}"
+        rm -rf "${TMPK}"
+        ok "完整内核源码: ${KSRC_J}"
+    else
+        ok "内核源码已完整 (${ks_mb}MB)"
+    fi
+
+    # ---- 2) 叠加 Seeed 内核覆盖层 (关键: 否则编的是原厂内核) ----
+    if [[ -d "${REPO_SRC}/kernel/kernel-jammy-src" ]]; then
+        cp -a "${REPO_SRC}/kernel/kernel-jammy-src/." "${KSRC_J}/"
+        n_patch=$(find "${REPO_SRC}/kernel/kernel-jammy-src" -type f | wc -l)
+        ok "已叠加 Seeed 内核补丁 (${n_patch} 个文件)"
+    fi
+
+    # ---- 3) 判断 OOT 源码是否齐备 ----
+    OOT_LIST="nvethernetrm nvgpu nvidia-oot hwpm hardware nvdisplay kernel-devicetree"
+    OOT_READY=1
+    for d in ${OOT_LIST}; do
+        [[ -d "${SRC_DIR}/${d}" ]] || { OOT_READY=0; break; }
+    done
+
+    export ARCH=arm64
+    export CROSS_COMPILE="${TC}/bin/aarch64-buildroot-linux-gnu-"
+    export PATH="${TC}/bin:${PATH}"
+    export INSTALL_MOD_PATH="${BSP_TREE}/rootfs/"
+
+    echo "[PHASE] build"
+    if (( OOT_READY )); then
+        # 官方全量: kernel + OOT 模块 + 安装
+        progress 4 6 "编译内核"
+        sudorun env ARCH=arm64 CROSS_COMPILE="${CROSS_COMPILE}" PATH="${PATH}" INSTALL_MOD_PATH="${INSTALL_MOD_PATH}" \
+            bash -c "cd '${SRC_DIR}' && ./nvbuild.sh" \
+            || die "内核编译失败 (nvbuild.sh), 详见上方日志"
+        progress 5 6 "安装编译产物"
+        sudorun env ARCH=arm64 CROSS_COMPILE="${CROSS_COMPILE}" PATH="${PATH}" INSTALL_MOD_PATH="${INSTALL_MOD_PATH}" \
+            bash -c "cd '${SRC_DIR}' && ./do_copy.sh" \
+            || die "编译产物安装失败 (do_copy.sh)"
+        sudorun env ARCH=arm64 CROSS_COMPILE="${CROSS_COMPILE}" PATH="${PATH}" INSTALL_MOD_PATH="${INSTALL_MOD_PATH}" \
+            bash -c "cd '${SRC_DIR}' && ./nvbuild.sh -i" \
+            || die "内核模块安装失败 (nvbuild.sh -i)"
+        ok "Seeed 内核已编译并安装 (kernel + OOT + modules)"
+    else
+        # OOT 源码不可得 (nv-tegra 依赖): 只编 Image — 打包 BSP 所需的最小集合。
+        # 设备模块在备份的 rootfs 内, 打包不需要重建 OOT。
+        warn "OOT 源码不全 (${SRC_DIR}), 仅编译内核 Image (打包足够)"
+        progress 4 6 "编译内核 Image"
+        OUT="${SRC_DIR}/kernel_out"
+        # 整段走 sudo: 上次构建产物可能 root 所有, 普通用户 rsync --delete 会失败
+        sudorun env ARCH=arm64 CROSS_COMPILE="${CROSS_COMPILE}" PATH="${PATH}" \
+            bash -c "
+                set -e
+                mkdir -p '${OUT}/kernel'
+                rsync -a --delete '${KSRC_J}/' '${OUT}/kernel/kernel-jammy-src/'
+                cp -a '${SRC_DIR}/kernel/Makefile' '${OUT}/kernel/'
+                cd '${OUT}/kernel' && make -j\$(nproc)
+            " \
+            || die "内核 Image 编译失败 (make), 详见上方日志"
+        IMG="${OUT}/kernel/kernel-jammy-src/arch/arm64/boot/Image"
+        [[ -f "${IMG}" ]] || die "编译后未找到 Image: ${IMG}"
+        sudorun cp -a "${IMG}" "${BSP_TREE}/kernel/Image"
+        ok "内核 Image 已更新: ${BSP_TREE}/kernel/Image ($(du -h "${IMG}" | cut -f1))"
+    fi
+
+    # ---- 4) 保留 Seeed 专有 dtb (构建可能覆盖 kernel/dtb) ----
+    if [[ -d "${REPO_SRC}/kernel/dtb" ]]; then
+        mkdir -p "${BSP_TREE}/kernel/dtb"
+        cp -a "${REPO_SRC}/kernel/dtb/." "${BSP_TREE}/kernel/dtb/" 2>/dev/null || true
+        ok "已保留 Seeed 专有 dtb"
+    fi
+
+    # ---- 5) 标记 (打包入口据此判断树内是否带 Seeed 内核) ----
+    date -Iseconds > "${BSP_TREE}/.seeed_kernel_built" 2>/dev/null || echo built > "${BSP_TREE}/.seeed_kernel_built"
+    ok "已标记 .seeed_kernel_built"
+fi
 
 # ---------- 7. 兼容软链接 ----------
 section "兼容软链接"
