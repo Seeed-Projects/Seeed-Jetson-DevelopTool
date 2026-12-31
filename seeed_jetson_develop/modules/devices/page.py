@@ -29,6 +29,7 @@ from seeed_jetson_develop.core.platform_detect import is_jetson
 from seeed_jetson_develop.modules.remote.jetson_init import open_jetson_init_dialog
 from .diagnostics import DIAG_ITEMS, PERIPH_ITEMS, run_all, run_periph, collect_info
 from .torch_install_support import (
+    TORCH_PROBE_SCRIPT,
     TorchProfile, TorchTarget,
     select_profiles_for_l4t, compatible_targets_for_profile, build_install_commands,
 )
@@ -252,6 +253,29 @@ class _InstallThread(QThread):
         self.done.emit(True)
 
 
+_PROBE_THREADS: set = set()
+
+
+class _TorchProbeThread(QThread):
+    """Probe system Python / conda targets on the device off the GUI thread."""
+
+    ready = Signal(dict)
+
+    def __init__(self, probe: str):
+        super().__init__()
+        self._probe = probe
+
+    def run(self):
+        payload: dict = {}
+        try:
+            rc, out = get_runner().run(self._probe, timeout=120)
+            if rc == 0 and out.strip():
+                payload = json.loads(out.splitlines()[-1])
+        except Exception:
+            payload = {}
+        self.ready.emit(payload)
+
+
 # PyTorch install dialog.
 class _TorchInstallDialog(QDialog):
     install_succeeded = Signal()
@@ -370,6 +394,7 @@ class _TorchInstallDialog(QDialog):
         close_btn.clicked.connect(self.close)
         self._start_btn.setEnabled(False)
         self._task_handle = None
+        self._probe_thread = None
         self._probe_targets()
 
     def showEvent(self, event):
@@ -394,57 +419,15 @@ class _TorchInstallDialog(QDialog):
         self._log.ensureCursorVisible()
 
     def _probe_targets(self):
-        runner = get_runner()
-        probe = r"""python3 - <<'PY'
-import json, os, pathlib, shutil, subprocess
-def probe(exe):
-    code = 'import json,sys\\nresult={\"py\":f\"{sys.version_info[0]}.{sys.version_info[1]}\",\"torch\":\"\",\"torchvision\":\"\",\"cuda\":\"\"}\\ntry:\\n import torch\\n result[\"torch\"]=getattr(torch,\"__version__\",\"\")\\n result[\"cuda\"]=str(bool(torch.cuda.is_available()))\\nexcept Exception:\\n pass\\ntry:\\n import torchvision\\n result[\"torchvision\"]=getattr(torchvision,\"__version__\",\"\")\\nexcept Exception:\\n pass\\nprint(json.dumps(result))'
-    p = subprocess.run([exe, '-c', code], text=True, capture_output=True)
-    if p.returncode != 0:
-        return None
-    try:
-        return json.loads((p.stdout or p.stderr or '').strip().splitlines()[-1])
-    except Exception:
-        return None
-targets=[]; seen=set(); conda_bin=''
-for c in ['python3','python3.8','python3.10','python3.11','python3.12','/usr/bin/python3','/usr/bin/python3.8','/usr/bin/python3.10','/usr/local/bin/python3','/usr/local/bin/python3.8','/usr/local/bin/python3.10']:
-    exe = c if c.startswith('/') else (shutil.which(c) or '')
-    if not exe or not pathlib.Path(exe).exists():
-        continue
-    meta = probe(exe)
-    if not meta or ('python', exe) in seen:
-        continue
-    seen.add(('python', exe))
-    targets.append({'id':f'python:{exe}','label':f'System {exe} (Python {meta.get(\"py\", \"\")})','kind':'python','python_version':meta.get('py',''),'python_cmd':exe,'installed_torch':meta.get('torch',''),'installed_torchvision':meta.get('torchvision',''),'cuda_available':meta.get('cuda','')})
-for c in [shutil.which('conda') or '', os.path.expanduser('~/miniconda3/bin/conda'), os.path.expanduser('~/anaconda3/bin/conda'), os.path.expanduser('~/miniforge3/bin/conda'), os.path.expanduser('~/mambaforge/bin/conda'), '/opt/conda/bin/conda', '/usr/local/conda/bin/conda']:
-    if c and pathlib.Path(c).exists():
-        conda_bin = c
-        break
-if conda_bin:
-    p = subprocess.run([conda_bin, 'env', 'list', '--json'], text=True, capture_output=True)
-    envs = json.loads(p.stdout or '{}').get('envs', []) if p.returncode == 0 else []
-    for env_path in envs:
-        env_path = pathlib.Path(env_path)
-        env_name = env_path.name
-        exe = env_path / 'bin' / 'python3'
-        if not exe.exists():
-            exe = env_path / 'bin' / 'python'
-        if not exe.exists():
-            continue
-        meta = probe(str(exe))
-        if not meta or ('conda', env_name) in seen:
-            continue
-        seen.add(('conda', env_name))
-        targets.append({'id':f'conda:{env_name}','label':f'Conda {env_name} (Python {meta.get(\"py\", \"\")})','kind':'conda','python_version':meta.get('py',''),'python_cmd':str(exe),'conda_bin':conda_bin,'env_name':env_name,'installed_torch':meta.get('torch',''),'installed_torchvision':meta.get('torchvision',''),'cuda_available':meta.get('cuda','')})
-print(json.dumps({'conda_bin': conda_bin, 'targets': targets}))
-PY"""
-        rc, out = runner.run(probe, timeout=90)
-        payload = {}
-        if rc == 0 and out.strip():
-            try:
-                payload = json.loads(out.splitlines()[-1])
-            except Exception:
-                payload = {}
+        self._preview.setPlainText(_tt("devices.torch_install.probing"))
+        thread = _TorchProbeThread(TORCH_PROBE_SCRIPT)
+        thread.ready.connect(self._on_probe_done)
+        thread.finished.connect(lambda t=thread: _PROBE_THREADS.discard(t))
+        _PROBE_THREADS.add(thread)
+        self._probe_thread = thread
+        thread.start()
+
+    def _on_probe_done(self, payload: dict):
         self._conda_bin = str(payload.get("conda_bin", ""))
         self._targets = [TorchTarget(**item) for item in payload.get("targets", [])]
         self._profile_combo.clear()
@@ -564,6 +547,12 @@ PY"""
             from seeed_jetson_develop.gui.widgets.running_tasks import task_registry
             task_registry.remove(self._task_handle.task_id)
             self._task_handle = None
+        probe = self._probe_thread
+        if probe is not None and probe.isRunning():
+            try:
+                probe.ready.disconnect(self._on_probe_done)
+            except (TypeError, RuntimeError):
+                pass
         super().closeEvent(event)
 
     def _on_done(self, success: bool):

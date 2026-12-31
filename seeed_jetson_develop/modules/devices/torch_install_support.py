@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 import shlex
 
 
@@ -95,12 +96,117 @@ TORCH_PROFILES: tuple[TorchProfile, ...] = (
 
 
 def select_profiles_for_l4t(l4t_release: str) -> list[TorchProfile]:
-    release = (l4t_release or "").strip().lstrip("R")
-    if release.startswith("35."):
+    """Pick installable profiles for an L4T release string.
+
+    Accepts every shape the device reports: "R36.4.3", "36.4.3", "R36", "36".
+    """
+    match = re.match(r"\s*[Rr]?\s*(\d+)", l4t_release or "")
+    major = match.group(1) if match else ""
+    if major == "35":
         return [p for p in TORCH_PROFILES if p.id.startswith("jp5-")]
-    if release.startswith("36."):
+    if major == "36":
         return [p for p in TORCH_PROFILES if p.id.startswith("jp6-")]
     return list(TORCH_PROFILES)
+
+
+TORCH_PROBE_SCRIPT = r"""python3 - <<'PY'
+import json, os, pathlib, shutil, subprocess
+
+PYCODE = '''import json, sys
+result = {"py": "%d.%d" % (sys.version_info[0], sys.version_info[1]),
+          "torch": "", "torchvision": "", "cuda": ""}
+try:
+    import torch
+    result["torch"] = getattr(torch, "__version__", "")
+    result["cuda"] = str(bool(torch.cuda.is_available()))
+except Exception:
+    pass
+try:
+    import torchvision
+    result["torchvision"] = getattr(torchvision, "__version__", "")
+except Exception:
+    pass
+print(json.dumps(result))
+'''
+
+
+def probe(exe):
+    try:
+        p = subprocess.run([exe, "-c", PYCODE], text=True, capture_output=True)
+    except Exception:
+        return None
+    if p.returncode != 0:
+        return None
+    try:
+        return json.loads((p.stdout or p.stderr or "").strip().splitlines()[-1])
+    except Exception:
+        return None
+
+
+targets = []
+seen_exe = set()
+seen_env = set()
+conda_bin = ""
+for c in ["python3", "python3.8", "python3.9", "python3.10", "python3.11", "python3.12",
+          "/usr/bin/python3", "/usr/bin/python3.8", "/usr/bin/python3.10",
+          "/usr/local/bin/python3", "/usr/local/bin/python3.8", "/usr/local/bin/python3.10"]:
+    exe = c if c.startswith("/") else (shutil.which(c) or "")
+    if not exe or not os.path.exists(exe):
+        continue
+    exe = os.path.realpath(exe)
+    if exe in seen_exe:
+        continue
+    seen_exe.add(exe)
+    meta = probe(exe)
+    if not meta:
+        continue
+    targets.append({"id": "python:" + exe,
+                    "label": "System " + exe + " (Python " + meta.get("py", "") + ")",
+                    "kind": "python",
+                    "python_version": meta.get("py", ""),
+                    "python_cmd": exe,
+                    "installed_torch": meta.get("torch", ""),
+                    "installed_torchvision": meta.get("torchvision", ""),
+                    "cuda_available": meta.get("cuda", "")})
+for c in [shutil.which("conda") or "",
+          os.path.expanduser("~/miniconda3/bin/conda"),
+          os.path.expanduser("~/anaconda3/bin/conda"),
+          os.path.expanduser("~/miniforge3/bin/conda"),
+          os.path.expanduser("~/mambaforge/bin/conda"),
+          "/opt/conda/bin/conda",
+          "/usr/local/conda/bin/conda"]:
+    if c and os.path.exists(c):
+        conda_bin = c
+        break
+if conda_bin:
+    p = subprocess.run([conda_bin, "env", "list", "--json"], text=True, capture_output=True)
+    envs = json.loads(p.stdout or "{}").get("envs", []) if p.returncode == 0 else []
+    for env_path in envs:
+        env_path = pathlib.Path(env_path)
+        env_name = env_path.name
+        if env_name in seen_env:
+            continue
+        exe = env_path / "bin" / "python3"
+        if not exe.exists():
+            exe = env_path / "bin" / "python"
+        if not exe.exists():
+            continue
+        seen_env.add(env_name)
+        meta = probe(str(exe))
+        if not meta:
+            continue
+        targets.append({"id": "conda:" + env_name,
+                        "label": "Conda " + env_name + " (Python " + meta.get("py", "") + ")",
+                        "kind": "conda",
+                        "python_version": meta.get("py", ""),
+                        "python_cmd": str(exe),
+                        "conda_bin": conda_bin,
+                        "env_name": env_name,
+                        "installed_torch": meta.get("torch", ""),
+                        "installed_torchvision": meta.get("torchvision", ""),
+                        "cuda_available": meta.get("cuda", "")})
+print(json.dumps({"conda_bin": conda_bin, "targets": targets}))
+PY"""
 
 
 MINIFORGE_INSTALLER_URL = (
