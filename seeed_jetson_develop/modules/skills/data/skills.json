@@ -15,7 +15,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/usb-wifi/SKILL.md"
   },
   {
     "id": "usb_wifi_88x2bu",
@@ -33,7 +33,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/usb-wifi-88x2bu-setup/SKILL.md"
   },
   {
     "id": "5g_modem",
@@ -52,7 +52,7 @@
     "risk": "安装后需重启生效",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/5g-modem/SKILL.md"
   },
   {
     "id": "fix_browser",
@@ -68,7 +68,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/fix-browser-snap-jetson/SKILL.md"
   },
   {
     "id": "fix_bt_wifi",
@@ -86,7 +86,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/fix-bt-wifi/SKILL.md"
   },
   {
     "id": "fix_nvme",
@@ -104,7 +104,7 @@
     "risk": "操作磁盘分区前请确认已备份数据",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/fix-nvme/SKILL.md"
   },
   {
     "id": "fix_docker_space",
@@ -123,7 +123,7 @@
     "risk": "将删除所有停止的容器和悬空镜像",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/fix-docker-space/SKILL.md"
   },
   {
     "id": "install_torch",
@@ -140,7 +140,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/torch-install/SKILL.md"
   },
   {
     "id": "install_jtop",
@@ -157,7 +157,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/install-jtop/SKILL.md"
   },
   {
     "id": "install_docker",
@@ -176,7 +176,7 @@
     "risk": "需重新登录或执行 newgrp docker 后免 sudo 生效",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/jetson-docker-setup/SKILL.md"
   },
   {
     "id": "lerobot",
@@ -192,7 +192,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/lerobot-env-setup/SKILL.md"
   },
   {
     "id": "qwen_demo",
@@ -208,7 +208,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/qwen-demo/SKILL.md"
   },
   {
     "id": "install_ollama",
@@ -225,7 +225,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/deploy-ollama-anythingllm/SKILL.md"
   },
   {
     "id": "deepseek_deploy",
@@ -242,7 +242,7 @@
     "risk": "模型文件约 4.7GB，需要至少 8GB RAM",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/deepseek-quick-deploy/SKILL.md"
   },
   {
     "id": "install_frigate",
@@ -259,7 +259,7 @@
     "risk": "需要 Docker 环境，镜像约 1GB",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/deploy-frigate/SKILL.md"
   },
   {
     "id": "install_yolov8",
@@ -276,7 +276,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/ultralytics-yolo-jetson-setup/SKILL.md"
   },
   {
     "id": "vscode_server",
@@ -294,7 +294,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/vscode-server/SKILL.md"
   },
   {
     "id": "vnc_setup",
@@ -312,7 +312,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/vnc-setup/SKILL.md"
   },
   {
     "id": "ssh_keygen",
@@ -329,7 +329,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/ssh-keygen/SKILL.md"
   },
   {
     "id": "proxy_config",
@@ -346,7 +346,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/proxy-config/SKILL.md"
   },
   {
     "id": "max_performance",
@@ -364,7 +364,7 @@
     "risk": "功耗和温度将显著升高，请确保散热良好",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/max-performance/SKILL.md"
   },
   {
     "id": "swap_setup",
@@ -385,7 +385,7 @@
     "risk": "需要至少 8GB 可用磁盘空间",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/swap-setup/SKILL.md"
   },
   {
     "id": "fan_fullspeed",
@@ -401,7 +401,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/fan-fullspeed/SKILL.md"
   },
   {
     "id": "clear_cache",
@@ -420,7 +420,7 @@
     "risk": "",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/clear-cache/SKILL.md"
   },
   {
     "id": "software_upgrade",
@@ -437,6 +437,6 @@
     "risk": "升级过程中请勿断电，某些包升级后需重启",
     "params": {},
     "source": "builtin",
-    "md_path": ""
+    "md_path": "skills/openclaw/software-package-upgrade/SKILL.md"
   }
 ]
