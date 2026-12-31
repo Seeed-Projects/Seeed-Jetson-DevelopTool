@@ -116,6 +116,8 @@ from seeed_jetson_develop.gui.theme import (
     pt as _pt, make_label as _lbl, make_button as _btn,
     make_card as _card, make_input_card as _input_card,
     apply_shadow as _shadow,
+    ask_question_message as _ask_question_message,
+    create_themed_message_box as _create_themed_message_box,
     show_error_message as _show_error_message,
     show_info_message as _show_info_message,
     show_warning_message as _show_warning_message,
@@ -140,28 +142,9 @@ _CATEGORY_ALIASES = {
 
 
 def _ask_yes_no_localized(parent: QWidget, title: str, text: str) -> int:
-    msg = QMessageBox(parent)
-    msg.setIcon(QMessageBox.Question)
-    msg.setWindowTitle(title)
-    msg.setText(text)
-    msg.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-
-    def _apply_btn_text():
-        yes_btn = msg.button(QMessageBox.Yes)
-        no_btn = msg.button(QMessageBox.No)
-        if yes_btn is not None:
-            yes_btn.setText(_at("common.yes"))
-            yes_btn.setAutoDefault(False)
-            yes_btn.setDefault(False)
-        if no_btn is not None:
-            no_btn.setText(_at("common.no"))
-            no_btn.setAutoDefault(False)
-            no_btn.setDefault(False)
-
-    _apply_btn_text()
-    # Qt 在 exec_() 初始化时可能重置按钮文字，延迟再设置一次保证生效
-    QTimer.singleShot(0, _apply_btn_text)
-    return msg.exec_()
+    # 原生 QMessageBox 已废弃 (AGENTS.md 铁律): 走主题框, 按钮文案自动按
+    # 当前语言 (common.yes / common.no), 布局由主题框保证完整显示。
+    return _ask_question_message(parent, title, text)
 
 
 class _ResponsiveScrollArea(QScrollArea):
@@ -939,14 +922,17 @@ class _InstallDialog(QDialog):
     def _send_to_background(self):
         """Hide dialog, replace status_dot with a clickable button to restore."""
         from qtpy.QtWidgets import QMessageBox
-        msg = QMessageBox(self)
-        msg.setWindowTitle("Minimize to Background")
-        msg.setText(f"<b>{self._app.get('name', '')}</b> will continue running in the background.<br><br>Click the status bar at the top to restore this window.")
-        msg.setIcon(QMessageBox.Information)
-        msg.setStandardButtons(QMessageBox.Ok | QMessageBox.Cancel)
-        msg.button(QMessageBox.Ok).setText("Minimize")
-        msg.button(QMessageBox.Cancel).setText("Cancel")
-        if msg.exec_() != QMessageBox.Ok:
+        msg = _create_themed_message_box(
+            self,
+            _at("apps.dialog.bg.title"),
+            _at("apps.dialog.bg.body", name=self._app.get("name", "")),
+            icon=QMessageBox.Information,
+        )
+        ok_btn = msg.addButton(_at("apps.dialog.bg.minimize"), QMessageBox.AcceptRole)
+        msg.addButton(_at("common.cancel"), QMessageBox.RejectRole)
+        msg.setDefaultButton(ok_btn)
+        msg.exec_()
+        if msg.clickedButton() is not ok_btn:
             return
 
         self._bg_btn.setEnabled(False)
@@ -957,7 +943,8 @@ class _InstallDialog(QDialog):
         self._bg_win_ref = win
         name = self._app.get("name", "")
         # Replace status_dot text with a clickable indicator
-        win.status_dot.setText(f"⏳ {name}  (click to restore)")
+        win.status_dot.setText(_at("apps.status.bg_running", name=name))
+        set_emoji_font_for_label(win.status_dot)
         win.status_dot.setCursor(Qt.PointingHandCursor)
         win.status_dot.setStyleSheet(
             f"color:{C_ORANGE}; font-size:{_pt(11)}pt; background:transparent; padding:0;"
@@ -1003,7 +990,8 @@ class _InstallDialog(QDialog):
             if not self.isVisible():
                 name = self._app.get("name", "")
                 icon = "✅" if success else "❌"
-                win.status_dot.setText(f"{icon} {name}  (click to view)")
+                win.status_dot.setText(_at("apps.status.bg_done", icon=icon, name=name))
+                set_emoji_font_for_label(win.status_dot)
                 win.status_dot.setCursor(Qt.PointingHandCursor)
                 win.status_dot.setStyleSheet(
                     f"color:{C_GREEN if success else C_RED}; font-size:{_pt(11)}pt; background:transparent; padding:0;"
@@ -1037,30 +1025,32 @@ class _InstallDialog(QDialog):
 
     def _confirm_close(self):
         if self._thread and self._thread.isRunning():
-            from qtpy.QtWidgets import QMessageBox
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Cancel Installation?")
-            msg.setText(f"<b>{self._app.get('name', '')}</b> is still installing.<br><br>Closing will stop the process.")
-            msg.setIcon(QMessageBox.Warning)
-            msg.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-            msg.button(QMessageBox.Yes).setText("Stop & Close")
-            msg.button(QMessageBox.No).setText("Keep Running")
-            if msg.exec_() != QMessageBox.Yes:
+            msg = _create_themed_message_box(
+                self,
+                _at("apps.dialog.close.title"),
+                _at("apps.dialog.close.body", name=self._app.get("name", "")),
+                icon=QMessageBox.Warning,
+            )
+            stop_btn = msg.addButton(_at("apps.dialog.close.stop"), QMessageBox.DestructiveRole)
+            msg.addButton(_at("apps.dialog.close.keep"), QMessageBox.RejectRole)
+            msg.exec_()
+            if msg.clickedButton() is not stop_btn:
                 return
             self._thread.cancel()
         self.accept()
 
     def closeEvent(self, event):
         if self._thread and self._thread.isRunning():
-            from qtpy.QtWidgets import QMessageBox
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Cancel Installation?")
-            msg.setText(f"<b>{self._app.get('name', '')}</b> is still installing.<br><br>Closing will stop the process.")
-            msg.setIcon(QMessageBox.Warning)
-            msg.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-            msg.button(QMessageBox.Yes).setText("Stop & Close")
-            msg.button(QMessageBox.No).setText("Keep Running")
-            if msg.exec_() != QMessageBox.Yes:
+            msg = _create_themed_message_box(
+                self,
+                _at("apps.dialog.close.title"),
+                _at("apps.dialog.close.body", name=self._app.get("name", "")),
+                icon=QMessageBox.Warning,
+            )
+            stop_btn = msg.addButton(_at("apps.dialog.close.stop"), QMessageBox.DestructiveRole)
+            msg.addButton(_at("apps.dialog.close.keep"), QMessageBox.RejectRole)
+            msg.exec_()
+            if msg.clickedButton() is not stop_btn:
                 event.ignore()
                 return
             self._thread.cancel()
@@ -1424,10 +1414,12 @@ class AppsPage(ListPageBase):
     def _open_browser_install(self, app: dict):
         if not _can_execute_from_current_env(self):
             return
-        msg = QMessageBox(self)
-        msg.setWindowTitle(_at("apps.browser.title"))
-        msg.setText(_at("apps.browser.body"))
-        msg.setIcon(QMessageBox.Question)
+        msg = _create_themed_message_box(
+            self,
+            _at("apps.browser.title"),
+            _at("apps.browser.body"),
+            icon=QMessageBox.Question,
+        )
         chromium_btn = msg.addButton("Chromium", QMessageBox.AcceptRole)
         firefox_btn = msg.addButton("Firefox", QMessageBox.AcceptRole)
         cancel_btn = msg.addButton(_at("common.cancel"), QMessageBox.RejectRole)

@@ -48,6 +48,7 @@ from seeed_jetson_develop.gui.theme import (
     C_BG, C_BG_DEEP, C_BLUE, C_CARD_LIGHT, C_GREEN, C_ORANGE, C_RED,
     C_TEXT, C_TEXT2, C_TEXT3, make_button, make_card, make_label, pt, PLATFORM,
     DropdownButton, input_qss, RippleButton, ShinyProgressBar,
+    create_themed_message_box, ask_question_message, show_error_message, show_info_message,
 )
 
 log = logging.getLogger(__name__)
@@ -1652,10 +1653,12 @@ def build_page() -> QWidget:
             _flash_log_append(_ft("flash.cache.windows_archive_required"))
             _run_flash_thread(product, l4t, force_redownload=False, prepare_only=True)
         elif has_extracted:
-            msg = QMessageBox(page.window())
-            msg.setWindowTitle(_ft("flash.dialog.extracted_exists.title"))
-            msg.setText(_ft("flash.dialog.extracted_exists.text"))
-            msg.setInformativeText(_ft("flash.dialog.extracted_exists.info"))
+            msg = create_themed_message_box(
+                page.window(),
+                _ft("flash.dialog.extracted_exists.title"),
+                _ft("flash.dialog.extracted_exists.text"),
+                informative_text=_ft("flash.dialog.extracted_exists.info"),
+            )
             skip_btn = msg.addButton(_ft("flash.dialog.extracted_exists.btn.skip"), QMessageBox.AcceptRole)
             overwrite_btn = msg.addButton(_ft("flash.dialog.extracted_exists.btn.overwrite"), QMessageBox.DestructiveRole)
             msg.addButton(_ft("common.cancel"), QMessageBox.RejectRole)
@@ -1941,14 +1944,12 @@ def build_page() -> QWidget:
         last_detect_state["found"] = None
 
     def _show_no_recovery_warning():
-        msg = QMessageBox(page.window())
-        msg.setWindowTitle(_ft("flash.dialog.no_recovery.title"))
-        msg.setIcon(QMessageBox.Warning)
-        msg.setText(_ft("flash.dialog.no_recovery.text"))
-        msg.setStandardButtons(QMessageBox.Ok)
-        msg.setDefaultButton(QMessageBox.Ok)
-        # QMessageBox does not have setWordWrap; use stylesheet to widen the text label.
-        msg.setStyleSheet("QLabel { min-width: 360px; }")
+        msg = create_themed_message_box(
+            page.window(),
+            _ft("flash.dialog.no_recovery.title"),
+            _ft("flash.dialog.no_recovery.text"),
+            icon=QMessageBox.Warning,
+        )
         msg.exec_()
 
     def _detect_recovery():

@@ -59,5 +59,14 @@
   "apps.msg.confirm_uninstall.title": "确认卸载",
   "apps.msg.confirm_uninstall.body": "确认卸载 “{name}” 吗？",
   "apps.browser.title": "安装浏览器",
-  "apps.browser.body": "请选择要安装的浏览器，安装完成后将自动修复并锁定 snapd 版本。"
+  "apps.browser.body": "请选择要安装的浏览器，安装完成后将自动修复并锁定 snapd 版本。",
+  "apps.dialog.bg.title": "最小化到后台",
+  "apps.dialog.bg.body": "<b>{name}</b> 将在后台继续运行。\n\n点击顶部状态栏可恢复此窗口。",
+  "apps.dialog.bg.minimize": "最小化",
+  "apps.dialog.close.title": "取消安装？",
+  "apps.dialog.close.body": "<b>{name}</b> 仍在安装中。\n\n关闭窗口会终止安装进程。",
+  "apps.dialog.close.stop": "停止并关闭",
+  "apps.dialog.close.keep": "继续运行",
+  "apps.status.bg_running": "⏳ {name}  (点击恢复)",
+  "apps.status.bg_done": "{icon} {name}  (点击查看)"
 }
