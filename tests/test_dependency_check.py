@@ -107,3 +107,21 @@ def test_legacy_gl_package_replaces_missing_libgl1(
     packages = deps._required_system_packages()
     assert "libgl1" not in packages
     assert deps._LEGACY_GL_PACKAGE in packages
+
+
+def test_xvfb_skipped_when_x_display_usable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(deps, "_apt_package_known", lambda name: True)
+    monkeypatch.setattr(deps, "_has_usable_x_display", lambda: True)
+    packages = deps._required_system_packages()
+    assert "xvfb" not in packages
+
+
+def test_xvfb_required_without_display(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(deps, "_apt_package_known", lambda name: True)
+    monkeypatch.setattr(deps, "_has_usable_x_display", lambda: False)
+    packages = deps._required_system_packages()
+    assert "xvfb" in packages
