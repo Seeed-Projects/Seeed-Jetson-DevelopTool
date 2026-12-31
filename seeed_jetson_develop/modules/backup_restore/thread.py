@@ -248,6 +248,7 @@ class BackupRestoreThread(_ScriptThread):
         wait_apx: bool = False,
         sudo_pass: str = "",
         source_dir: str = "",
+        clean_after: bool = False,  # massflash 打包后是否清理中间产物
     ):
         super().__init__()
         self._script = script
@@ -258,6 +259,7 @@ class BackupRestoreThread(_ScriptThread):
         self._wait_apx = wait_apx
         self._sudo_pass = sudo_pass
         self._source_dir = source_dir
+        self._clean_after = clean_after
 
     def _build_cmd(self) -> list[str]:
         flag = {
@@ -272,6 +274,8 @@ class BackupRestoreThread(_ScriptThread):
             cmd.append(self._source_dir)
         if self._wait_apx:
             cmd.append("--wait-apx")
+        if self._mode == "massflash" and self._clean_after:
+            cmd.append("--clean-after")
         return cmd
 
     def _build_env(self) -> dict[str, str]:
@@ -298,6 +302,7 @@ class PrepareThread(_ScriptThread):
         root: str,
         sudo_pass: str = "",
         minimal: bool = True,
+        build_kernel: bool = False,
     ):
         super().__init__()
         self._script = script
@@ -305,10 +310,14 @@ class PrepareThread(_ScriptThread):
         self._root = root
         self._sudo_pass = sudo_pass
         self._minimal = minimal
+        self._build_kernel = build_kernel
 
     def _build_cmd(self) -> list[str]:
         cmd = ["bash", self._script, f"R{self._version}", "--root", self._root]
-        if self._minimal:
+        if self._build_kernel:
+            # 编译内核 = 完整装配 (需工具链 + 内核源码), 不能再加 --minimal
+            cmd.append("--build-kernel")
+        elif self._minimal:
             cmd.append("--minimal")
         return cmd
 
