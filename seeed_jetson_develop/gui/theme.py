@@ -1315,7 +1315,7 @@ class ThemedMessageBox(QDialog):
         """)
         b_lay.addWidget(self._icon_label, 0, Qt.AlignTop)
 
-        # 文字区
+        # 文字区 — 直接完整显示, 不截断不滚动 (对话框高度随内容增长)
         text_col = QVBoxLayout()
         text_col.setSpacing(pt(6))
         text_col.setContentsMargins(0, pt(2), 0, 0)
@@ -1532,10 +1532,34 @@ class ThemedMessageBox(QDialog):
         self.adjustSize()
         screen = QApplication.primaryScreen()
         geo = screen.availableGeometry() if screen else QRect(0, 0, 1280, 720)
+        # 宽度可压缩 (换行重排), 高度绝不裁剪 — 长文本必须完整显示。
+        # 高度超屏时对话框仍完整, 仅把顶部对齐到屏幕内保证可见。
         max_w = int(geo.width() * 0.90)
-        max_h = int(geo.height() * 0.85)
-        if self.width() > max_w or self.height() > max_h:
-            self.resize(min(self.width(), max_w), min(self.height(), max_h))
+        if self.width() > max_w:
+            self.resize(max_w, self.height())
+            lay = self.layout()
+            if lay is not None:
+                lay.activate()
+        self.adjustSize()
+        # QLabel 的 sizeHint 不按换行后的实际宽度算高度: 窗口被压窄后正文折行
+        # 变多, sizeHint 仍按「一行一句」估计, 布局便把多出的行裁掉。按当前宽度
+        # 用 heightForWidth 补正两个文字标签的最小高度, 再让对话框重新长高。
+        grown = False
+        for lbl in (self._text_label, self._info_label):
+            if not lbl.isVisible() and lbl is self._info_label:
+                continue
+            avail = lbl.width()
+            if avail <= 0:
+                continue
+            needed = lbl.heightForWidth(avail)
+            if needed > lbl.minimumHeight() and needed > lbl.height():
+                lbl.setMinimumHeight(needed)
+                grown = True
+        if grown:
+            lay = self.layout()
+            if lay is not None:
+                lay.activate()
+            self.adjustSize()
         # 用 mapToGlobal 获取父窗口在屏幕上的真实中心坐标
         if self.parentWidget() is not None:
             p = self.parentWidget()
@@ -1545,7 +1569,7 @@ class ThemedMessageBox(QDialog):
         else:
             x = geo.center().x() - self.width() // 2
             y = geo.center().y() - self.height() // 2
-        x = max(geo.x() + 12, min(x, geo.right()  - self.width()  - 12))
+        x = max(geo.x() + 12, min(x, max(geo.x() + 12, geo.right() - self.width())))
         y = max(geo.y() + 12, min(y, geo.bottom() - self.height() - 12))
         self.move(x, y)
 
