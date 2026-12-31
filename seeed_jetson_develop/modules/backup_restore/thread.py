@@ -1,11 +1,13 @@
 """Backup/Restore module threads — background script execution for the UI.
 
 - :class:`BackupRestoreThread` wraps the bundled jetson-backup-restore.sh
-  (official ``l4t_backup_restore.sh`` plus pre-checks).
+  (official ``l4t_backup_restore.sh`` plus pre-checks), and supports the
+  massflash-BSP packaging (``-m``) and intermediate-cleanup (``--cleanup``)
+  modes added on top.
 - :class:`PrepareThread` wraps the bundled setup-workspace.sh to download and
-  assemble a backup-ready ``Linux_for_Tegra`` tree from scratch.
+  assemble a backup-ready ``Linux_for_Tegra`` tree.
 
-Both stream console output to the UI and can be cancelled.
+All modes stream console output to the UI and can be cancelled.
 """
 from __future__ import annotations
 
@@ -64,7 +66,7 @@ def discover_l4t_dirs() -> list[str]:
                 continue
             for cand in cands:
                 try:
-                    is_tree = cand.is_dir() and (cand / BACKUP_TOOL_REL).is_file()
+                    is_tree = cand.is_dir() and is_valid_l4t_dir(cand)
                 except OSError:
                     is_tree = False
                 if is_tree:
@@ -76,8 +78,22 @@ def discover_l4t_dirs() -> list[str]:
 
 
 def is_valid_l4t_dir(l4t_dir: str | Path) -> bool:
-    """True when the directory is a Linux_for_Tegra tree with the backup tool."""
-    return (Path(l4t_dir) / BACKUP_TOOL_REL).is_file()
+    """True when the directory is a usable Linux_for_Tegra backup tree.
+
+    Mirrors the wrapper script's pre-check (``-x`` + non-empty): a 0-byte
+    placeholder file must NOT pass, otherwise the UI reports "Ready" on a
+    tree that dies at run time with `backup_restore 工具缺失`.
+    Also rejects the promo SIM stub (echo + exit 0, never backs up).
+    """
+    tool = Path(l4t_dir) / BACKUP_TOOL_REL
+    try:
+        if not (tool.is_file() and tool.stat().st_size > 0
+                and os.access(tool, os.X_OK)):
+            return False
+        head = tool.read_text(encoding="utf-8", errors="replace")[:512]
+        return not ("SIMULATION stub" in head or "[SIM]" in head)
+    except OSError:
+        return False
 
 
 def discover_boards(l4t_dir: str | Path) -> list[str]:
@@ -220,12 +236,12 @@ class _ScriptThread(QThread):
 
 
 class BackupRestoreThread(_ScriptThread):
-    """Run one backup or restore pass against the Jetson over USB."""
+    """Run one backup, restore or massflash-pack pass against the Jetson over USB."""
 
     def __init__(
         self,
         script: str,
-        mode: str,                 # "backup" | "restore"
+        mode: str,                 # "backup" | "restore" | "massflash"
         board: str,
         l4t_dir: str,
         device: str = "nvme0n1",
@@ -244,7 +260,12 @@ class BackupRestoreThread(_ScriptThread):
         self._source_dir = source_dir
 
     def _build_cmd(self) -> list[str]:
-        flag = "-b" if self._mode == "backup" else "-r"
+        flag = {
+            "backup": "-b",
+            "restore": "-r",
+            "massflash": "-m",
+            "cleanup": "--cleanup",
+        }.get(self._mode, "-b")
         cmd = ["bash", self._script, flag, self._board]
         if self._source_dir:
             cmd.append("--source")
