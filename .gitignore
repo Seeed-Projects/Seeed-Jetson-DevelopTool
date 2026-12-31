@@ -48,3 +48,8 @@ Thumbs.db
 # Large assets (zip)
 assets/*.zip
 docs/articles/
+
+# 个人/工具状态与未采用的素材草稿
+.alma/
+.alma-snapshots/
+assets/promo/ai-drafts/
