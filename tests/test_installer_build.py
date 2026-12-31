@@ -91,6 +91,9 @@ class TestGeneratedWindowsInstaller:
         source = self._render_ps1()
         assert 'Programs\\Python\\Python311\\python.exe' in source
         assert "function Find-Python" in source
+        # Join-Path throws on a null env var, so probe roots are guarded.
+        assert "if ($env:LOCALAPPDATA)" in source
+        assert "if ($env:ProgramFiles)" in source
 
 
 if __name__ == "__main__":

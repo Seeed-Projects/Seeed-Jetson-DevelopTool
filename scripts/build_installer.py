@@ -313,12 +313,20 @@ function Find-Python {{
     }}
     # A silent per-user install does not refresh this session's PATH, so also
     # probe the default install locations.
-    $known = @(
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\python.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python313\python.exe"),
-        (Join-Path $env:ProgramFiles "Python311\python.exe")
-    )
+    $known = @()
+    if ($env:LOCALAPPDATA) {{
+        $known += @(
+            (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\python.exe"),
+            (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"),
+            (Join-Path $env:LOCALAPPDATA "Programs\Python\Python313\python.exe")
+        )
+    }}
+    if ($env:ProgramFiles) {{
+        $known += @(
+            (Join-Path $env:ProgramFiles "Python311\python.exe"),
+            (Join-Path $env:ProgramFiles "Python312\python.exe")
+        )
+    }}
     foreach ($path in $known) {{
         if (Test-Path -LiteralPath $path) {{ return $path }}
     }}
