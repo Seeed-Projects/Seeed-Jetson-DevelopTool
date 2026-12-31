@@ -57,22 +57,40 @@ class TestShouldExclude:
 
 
 class TestGeneratedWindowsInstaller:
-    def test_exe_source_compiles(self, tmp_path):
+    @staticmethod
+    def _render_ps1() -> str:
         zip_bytes = io.BytesIO()
         with zipfile.ZipFile(zip_bytes, "w") as zf:
             zf.writestr("requirements.txt", "requests\n")
-        source = build_installer.build_windows_exe_source(zip_bytes.getvalue())
-        out = tmp_path / "installer.py"
-        out.write_text(source, encoding="utf-8")
-        compile(out.read_text(encoding="utf-8"), str(out), "exec")  # raises SyntaxError on bad source
+        return build_installer.build_windows_ps1(zip_bytes.getvalue())
+
+    def test_ps1_template_renders_without_format_escapes(self):
+        source = self._render_ps1()
+        # Every literal brace in the PowerShell body is escaped in the template.
+        assert "{{" not in source
+        assert "}}" not in source
+        assert source.count("{") == source.count("}")
 
     def test_pip_flags_present(self):
-        zip_bytes = io.BytesIO()
-        with zipfile.ZipFile(zip_bytes, "w") as zf:
-            zf.writestr("requirements.txt", "requests\n")
-        source = build_installer.build_windows_exe_source(zip_bytes.getvalue())
+        source = self._render_ps1()
         assert "--no-input" in source
         assert "--disable-pip-version-check" in source
+
+    def test_missing_python_bootstraps_with_pinned_installer(self):
+        # Issue #31: a machine without Python used to dead-end here.
+        source = self._render_ps1()
+        assert 'param(\n    [string]$PythonInstallerPath = ""\n)' in source
+        assert "https://www.python.org/ftp/python/$PyVersion/python-$PyVersion-amd64.exe" in source
+        assert "5ee42c4eee1e6b4464bb23722f90b45303f79442df63083f05322f1785f5fdde" in source
+        # Download goes through the Windows trust store, not Python's TLS stack.
+        assert "Invoke-WebRequest" in source
+        assert "curl.exe" in source
+        assert "Get-FileHash" in source
+
+    def test_python_probe_covers_per_user_install_locations(self):
+        source = self._render_ps1()
+        assert 'Programs\\Python\\Python311\\python.exe' in source
+        assert "function Find-Python" in source
 
 
 if __name__ == "__main__":

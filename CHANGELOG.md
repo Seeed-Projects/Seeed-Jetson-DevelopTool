@@ -39,6 +39,12 @@
 
 ### 修复
 
+- **fix(installer): Windows 安装脚本缺 Python 时自动安装（修 issue #31）**
+  - 原 `install-windows.ps1` 检测不到 Python 3.8+ 直接报错退出；现在改为自动下载 python.org 的 Python 3.11.9 安装器（固定 SHA256 `5ee42c4e…`，下载后 `Get-FileHash` 校验）并静默按用户安装。
+  - 下载走 `Invoke-WebRequest`（Windows 信任库 + 系统代理），失败再回退系统自带 `curl.exe`，避开原 EXE 安装器里 Python `urllib` 报 `CERTIFICATE_VERIFY_FAILED` 的 TLS 链问题。
+  - 新增 `-PythonInstallerPath` 参数支持离线安装；安装后复查用户级默认安装路径（如 `%LOCALAPPDATA%\Programs\Python\Python311\python.exe`），避免提示重开窗口；失败时给出三类自助修复指引。
+  - 同时修复 `tests/test_installer_build.py` 仍引用已删除的 `build_windows_exe_source` 导致两个用例失败的问题，改为覆盖 PS1 模板渲染 / 占位转义 / pip 参数 / Python 引导逻辑。
+
 - **fix(flash): Linux 原生刷机前自动检查并安装宿主机依赖（含 sshpass）**
   - `flash.py` 新增 `ensure_linux_flash_host_deps()`：Linux 原生刷写路径在运行 `l4t_initrd_flash.sh` 前检查 `qemu-user-static / sshpass / abootimg / nfs-kernel-server / libxml2-utils / binutils`（与 WSL 刷机路径的 `FLASH_PACKAGES` 保持一致），缺失时自动 `sudo apt-get install -y` 补齐；安装失败则在日志中给出完整手动安装命令并中止刷机，避免刷到一半才因缺 sshpass 失败。
   - 非 apt 系发行版仅探测 `sshpass` 并给出警告，不阻断刷机。新增日志 i18n key（`flash.flasher.deps_missing / deps_install_failed / deps_warn_no_apt`，双语）。
