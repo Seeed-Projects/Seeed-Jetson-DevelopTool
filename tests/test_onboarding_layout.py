@@ -4,7 +4,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication
 
 from seeed_jetson_develop.gui.theme import pt
 from seeed_jetson_develop.gui.widgets.onboarding_guide import OnboardingGuide, StepPage
@@ -20,9 +20,19 @@ class OnboardingLayoutTest(unittest.TestCase):
 
         self.assertIsNotNone(page._tip_container)
         self.assertIsNotNone(page._tip_lbl)
-        self.assertGreaterEqual(page._tip_container.minimumWidth(), 360)
-        self.assertGreaterEqual(page._tip_lbl.minimumWidth(), 320)
-        self.assertEqual(page._tip_lbl.maximumHeight(), 16777215)
+        # The width floor lives on the card on Linux/macOS (380/500 px) and on
+        # the label on Windows (380 px); assert the effective floor instead of
+        # one platform's half of it.
+        floor = max(
+            page._tip_container.minimumWidth(),
+            page._tip_lbl.minimumWidth(),
+        )
+        self.assertGreaterEqual(floor, 360)
+        # Long device copy must wrap rather than be clipped, and the tip label
+        # is not height-capped the way the short description lines are (60 px).
+        self.assertTrue(page._tip_lbl.wordWrap())
+        self.assertGreater(page._tip_lbl.maximumHeight(), 1000)
+        self.assertTrue(page._tip_lbl.text().strip())
 
     def test_dismiss_and_skip_controls_share_header_centerline(self):
         guide = OnboardingGuide(lang="zh-CN")

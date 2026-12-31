@@ -39,10 +39,38 @@
 
 ### 修复
 
+- **fix(remote): 上传到尚不存在的新目录时目录建到了错误位置**
+  - `FileTransferThread._ensure_remote_dir()` 先 `strip("/")` 再拼路径，把 `/tmp/uploads` 变成相对路径 `tmp/uploads`；SFTP 按用户主目录解析，实际建出 `~/tmp/uploads`。目标目录不存在时，随后的 `put` 因父目录缺失失败。改为保留绝对前缀（相对路径行为不变），并补两条用例分别覆盖绝对/相对路径。
+  - 一并把 `tests/test_remote_file_transfer.py` 按当前实现重写（目录递归上传/下载、跳过缺失路径、进度单调、done 文案带条目数），修 `tests/test_onboarding_layout.py` 的最小宽度断言（Linux 挂在卡片上、Windows 挂在标签上），新增的 pytest 工作流因此不再排除任何用例。
+
+- **fix(installer): 修 issue #31 —— Windows 安装缺 Python / 下载 Python 报 `CERTIFICATE_VERIFY_FAILED`**
+  - 根因：0.2.0 的 `seeed-jetson-install-windows.exe` 用 PyInstaller 打包的 Python（3.13 + 自带 OpenSSL）以 `urllib` 下载 `python-3.11.9-amd64.exe`，根证书库过旧或代理做 TLS 拦截时报 `SSL: CERTIFICATE_VERIFY_FAILED ... unable to get local issuer certificate`。
+  - 该 exe 的生成源码（`build_windows_exe_source`）已在 `de8a60e` 删除，无法重建 → 支持的安装路径改为 PowerShell 脚本，并让它自己补 Python：自动下载 Python 3.11.9 安装器（固定 SHA256 `5ee42c4e…`，`Get-FileHash` 校验）后静默按用户安装。
+  - 下载走 `Invoke-WebRequest`（Windows 信任库 + 系统代理），失败再回退系统自带 `curl.exe`，两者都不经过报错的那套 Python TLS 栈；新增 `-PythonInstallerPath` 支持离线安装；安装后复查 `%LOCALAPPDATA%\Programs\Python\Python31x` 等用户级路径；失败时给出三类自助修复指引。
+  - README / README_zh 常见问题补充：该报错的处置、`-PythonInstallerPath`、代理配置，以及 exe 残留进程处理（单实例 mutex 被占用导致后续静默无反应时用 `taskkill`，并清理 `%TEMP%\_MEI*`；非交互会话启动不会出窗口）。
+  - `tests/test_installer_build.py` 不再引用已删除的 `build_windows_exe_source`（原两个用例在 main 上必失败），改为覆盖 PS1 模板渲染 / 占位转义 / pip 参数 / Python 自举与手动兜底。
+
 - **fix(flash): Linux 原生刷机前自动检查并安装宿主机依赖（含 sshpass）**
   - `flash.py` 新增 `ensure_linux_flash_host_deps()`：Linux 原生刷写路径在运行 `l4t_initrd_flash.sh` 前检查 `qemu-user-static / sshpass / abootimg / nfs-kernel-server / libxml2-utils / binutils`（与 WSL 刷机路径的 `FLASH_PACKAGES` 保持一致），缺失时自动 `sudo apt-get install -y` 补齐；安装失败则在日志中给出完整手动安装命令并中止刷机，避免刷到一半才因缺 sshpass 失败。
   - 非 apt 系发行版仅探测 `sshpass` 并给出警告，不阻断刷机。新增日志 i18n key（`flash.flasher.deps_missing / deps_install_failed / deps_warn_no_apt`，双语）。
   - 新增 `tests/test_flash_host_deps.py` 覆盖依赖齐全 / 自动安装 / 安装失败阻断 / 非 apt 警告 / 非 Linux 跳过五种场景。
+
+- **fix(deps): 修 issue #36 —— `libgl1-mesa-glx` 在 Ubuntu 24.04 无候选包导致依赖安装整体失败**
+  - `_apt_package_known()` 改读 `apt-cache policy` 的 `Candidate` 字段（`LC_ALL=C` 固定语言）：包在索引里但无候选（24.04 已删除 `libgl1-mesa-glx`）不再被当成可用。
+  - `apt-get install` 是一条事务，任一无候选包会拖垮整批；批量失败后改为逐包重试，只把真正装不上的包报告给用户。
+  - `check_system_packages()` 过滤掉 apt 无候选的包（apt 索引为空时保留原列表，避免首次 `apt-get update` 前把依赖全丢掉）；安装后复查改为从零重算。
+  - 新增 `tests/test_dependency_check_apt.py` 覆盖候选判断、过滤、单包重试与无 apt 场景。
+
+- **fix(flash): 修 issue #35 —— j601 固件链接失效 + 元数据 `sha256` 为 `TBD` 时无法刷写**
+  - `l4t_data.json` 的 `j601` 记录与 wiki 上游同步到 39.2.0（`mfi_recomputer-thor-carrier-j6015-7.2.0-39.2.0-2026-11-20`，含真实 SHA256）。原 38.4.0 分享链接返回 SharePoint「cannot access this document」错误页，已实测确认。
+  - 新增 `_normalized_sha256()`：`TBD` / `Not provided` / 空值等占位符视为「无校验和」，`verify_firmware()` 与 WSL 刷机路径提示 `flash.flasher.verify_no_checksum` 后放行，不再让这些记录永远校验失败。
+  - 下载链接返回网页（分享链接失效/无权限）时，`flash.flasher.html_response` 改为直接给出处置建议。
+  - 新增 `tests/test_flash_firmware_meta.py`：占位校验和放行、校验和不匹配拦截、j601 记录不得再出现占位校验和。
+
+- **fix(flash): 修 issue #30 —— 解压目录名与所选型号不同时的困惑**
+  - 固件包顶层目录按载板命名（mini j30/j40 共用 `mfi_recomputer-orin-j40mini`），元数据 `foldername` 与压缩包内容一致，功能本就正常；解压完成后新增 `flash.flasher.extract_dir_note` 说明目录命名规则。
+  - 新增解压端到端用例：`mfi_recomputer-orin-j40mini` 顶层目录能被正确解析并给出说明。
+
 
 ## 0.2.0.post2（最新）
 

@@ -35,6 +35,23 @@ def _workspace_name(product: str, l4t_version: str) -> str:
     return re.sub(r"[^a-zA-Z0-9._-]", "_", name).strip("._")
 
 
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _normalized_sha256(value) -> str:
+    """Return a usable SHA256 hex digest, or "" when the record has none.
+
+    BSP metadata carries placeholders ("TBD", "Not provided") and empty strings
+    for a few records. Comparing a real digest against such a placeholder fails
+    verification on a perfectly good download (issue #35: the j601 record
+    shipped "TBD"), so callers must treat them as "no checksum available".
+    """
+    digest = re.sub(r"\s+", "", str(value or "")).lower()
+    if len(digest) != 64 or not set(digest) <= _HEX_DIGITS:
+        return ""
+    return digest
+
+
 def _uses_unified_flash(firmware_dir: Path) -> bool:
     """Return whether an extracted BSP contains NVIDIA unified-flash images."""
     return (
@@ -938,13 +955,19 @@ class JetsonFlasher:
         return False
     
     def verify_firmware(self):
-        """校验固件 SHA256"""
+        """校验固件 SHA256；元数据没有可用校验和时提示后放行。"""
         self._check_cancel()
         filename = self.firmware_info['filename']
         filepath = self.download_dir / filename
-        expected_sha256 = self.firmware_info['sha256'].lower()
+        expected_sha256 = _normalized_sha256(self.firmware_info.get('sha256'))
         total_size = filepath.stat().st_size if filepath.exists() else 0
-        
+
+        if not expected_sha256:
+            # 无校验和时无法判断真伪，判失败会让这些记录（j601 的 "TBD"、部分
+            # reserver 记录的空值）永远刷不了固件。
+            print(self._fmt("flash.flasher.verify_no_checksum", filename=filename))
+            return True
+
         print(self._fmt("flash.flasher.verifying", filename=filename))
 
         sha256_hash = hashlib.sha256()
@@ -1019,6 +1042,13 @@ class JetsonFlasher:
                 marker = actual_dir / ".seeed_flash_marker"
                 self._wsl_write_marker(marker, f"{self.product}|{self.l4t_version}")
                 print(self._fmt("flash.flasher.extract_done", path=actual_dir))
+                print(
+                    self._fmt(
+                        "flash.flasher.extract_dir_note",
+                        dir=actual_dir.name,
+                        product=self.product,
+                    )
+                )
             else:
                 print(self._fmt("flash.flasher.extract_done_unknown_dir", path=extract_dir))
                 self._extracted_dir = None

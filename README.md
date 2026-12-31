@@ -202,6 +202,40 @@ The launcher writes details to `~/.cache/seeed-jetson/app.log`.
 - On Linux, check `lsusb` for an NVIDIA device such as `0955:7323`, `0955:7423`, `0955:7523`, `0955:7623`, or `0955:7023`.
 - On Windows, ensure WSL2 and usbipd-win are available and allow the USB attach prompt.
 
+### Windows installer stops while downloading Python
+
+The 0.2.0 setup executable `seeed-jetson-install-windows.exe` downloads the Python installer through its own bundled Python TLS stack, so machines with an outdated root-certificate store or a TLS-inspecting proxy stop with:
+
+```text
+[ERROR] Failed to download the Python installer: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate>
+```
+
+That executable's builder was removed from the repository, so it cannot be rebuilt: use the PowerShell installer, which now installs Python by itself.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File seeed-jetson-install-windows.ps1
+```
+
+- No Python 3.8+? The script downloads `python-3.11.9-amd64.exe`, verifies the pinned SHA256 with `Get-FileHash`, installs it silently per-user, then re-probes `%LOCALAPPDATA%\Programs\Python\Python31x` (a silent install does not refresh this session's PATH).
+- The download uses `Invoke-WebRequest` (Windows trust store + system proxy) and falls back to the built-in `curl.exe`; neither goes through the TLS stack that fails above.
+- Offline or blocked: fetch the installer yourself and hand it over with `-PythonInstallerPath C:\Users\me\Downloads\python-3.11.9-amd64.exe`.
+- Corporate proxy: `netsh winhttp set proxy proxyhost:port` (or *Internet Options > Connections > LAN settings*), then re-run.
+
+### Installer leaves processes behind / shows nothing on restart
+
+`seeed-jetson-install-windows.exe` holds a single-instance mutex (`Local\SeeedJetsonDevelopInstaller`). If a previous run was closed with the window hidden, was started from a remote shell, or its GUI never appeared, the process keeps running and every later launch silently does nothing. Clean up and retry from a normal desktop session:
+
+```powershell
+tasklist /v /fi "imagename eq seeed-jetson-install-windows.exe"
+taskkill /im seeed-jetson-install-windows.exe /f
+```
+
+Each extracted run also leaves a `%TEMP%\_MEI*` folder; delete those to reclaim disk space. A launch from an SSH/service session (session 0) has no visible desktop: the window never maps, so start the installer by double-clicking it, or through an interactive scheduled task while the user is logged on. Prefer `seeed-jetson-install-windows.ps1`, which runs in the console and prints its progress.
+
+### Extracted folder does not match the selected model
+
+The archive's top-level directory is named after the carrier board, not the SKU: `mfi_recomputer-mini-orin-nano-8g-j30-6.2-36.4.3.tar.gz` extracts to `mfi_recomputer-orin-j40mini`, because reComputer mini J30 and J40 share one carrier BSP. The download and extraction steps resolve the directory by content, so a different folder name is not a wrong download.
+
 ### Remote tools are disabled
 
 Remote tools require an active SSH connection. Open **Remote Connection**, enter the Jetson IP, username, and password, then connect before using Jupyter, VS Code Server, Remote Desktop, App Market remote install, Skills install, or OTA.

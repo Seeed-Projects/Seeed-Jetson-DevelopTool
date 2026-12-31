@@ -300,16 +300,53 @@ def _apt_package_installed(name: str) -> bool:
 
 
 def _apt_package_known(name: str) -> bool:
+    """Return True when apt offers an installation candidate for *name*.
+
+    ``apt-cache show`` still succeeds for an indexed package without a
+    candidate -- exactly what ``libgl1-mesa-glx`` looks like on Ubuntu 24.04 --
+    and asking apt for such a name aborts the whole ``apt-get install`` with
+    "has no installation candidate" (issue #36). Read the candidate field
+    instead, with the C locale so the label is stable.
+    """
+    env = dict(os.environ, LC_ALL="C", LANG="C")
     try:
         result = subprocess.run(
-            ["apt-cache", "show", name],
+            ["apt-cache", "policy", name],
             capture_output=True,
             text=True,
             check=False,
+            env=env,
         )
-        return result.returncode == 0 and bool(result.stdout.strip())
+        if result.returncode != 0:
+            return False
     except Exception:
         return False
+    for line in result.stdout.splitlines():
+        label, _, value = line.partition(":")
+        if label.strip() == "Candidate":
+            candidate = value.strip()
+            return bool(candidate) and candidate != "(none)"
+    return False
+
+
+# Present in every Debian/Ubuntu apt index; an empty index is the only reason
+# every requested name can look unavailable at once.
+_APT_INDEX_PROBE = "bash"
+
+
+def _installable(packages: list[str]) -> list[str]:
+    """Drop names apt has no installation candidate for.
+
+    A machine whose apt index is empty (before the first ``apt-get update``)
+    reports no candidate for everything, and installing the original list is
+    then the right move -- unlike a name that is genuinely gone.
+    """
+    if not packages:
+        return packages
+    kept = [name for name in packages if _apt_package_known(name)]
+    if kept:
+        return kept
+    return packages if not _apt_package_known(_APT_INDEX_PROBE) else []
 
 
 def _required_system_packages() -> list[str]:
@@ -322,37 +359,70 @@ def _required_system_packages() -> list[str]:
 
 
 def check_system_packages(packages: list[str] | None = None) -> list[str]:
-    """Return missing system apt packages (Linux/Debian/Ubuntu only)."""
+    """Return missing system apt packages (Linux/Debian/Ubuntu only).
+
+    Only the built-in startup set is filtered against apt's index. A list the
+    caller asks for explicitly (the l4t_initrd_flash host dependencies) must
+    stay loud: dropping a package there would let a flash start without the
+    tool it needs.
+    """
     if sys.platform != "linux" or not _has_apt():
         return []
+    explicit = packages is not None
     packages = list(dict.fromkeys(packages or _required_system_packages()))
-    return [p for p in packages if not _apt_package_installed(p)]
+    missing = [p for p in packages if not _apt_package_installed(p)]
+    return missing if explicit else _installable(missing)
+
+
+def _apt_install(packages: list[str]) -> bool:
+    """Run ``apt-get install`` for one batch and report whether apt accepted it."""
+    try:
+        subprocess.check_call(["sudo", "apt-get", "install", "-y", *packages])
+        return True
+    except subprocess.CalledProcessError:
+        return False
+    except FileNotFoundError:
+        # No sudo/apt-get on this host; the caller prints the manual command.
+        return False
 
 
 def install_system_packages(packages: list[str]) -> bool:
-    """Install the given apt packages with sudo and return success."""
+    """Install the given apt packages with sudo and return success.
+
+    apt resolves one command as a single transaction, so a name it cannot
+    install aborts the whole batch and nothing gets installed (issue #36).
+    Fall back to one package at a time so a removed or renamed package cannot
+    block the rest.
+    """
     if not packages:
         return True
+    if not _has_apt():
+        print("[seeed-jetson-developer] 找不到 apt-get，请手动安装系统依赖。")
+        return False
     packages = list(dict.fromkeys(packages))
     print(f"[seeed-jetson-developer] 正在安装缺失的系统依赖: {', '.join(packages)}")
-    cmd = ["sudo", "apt-get", "update"]
     try:
-        subprocess.check_call(cmd)
+        subprocess.check_call(["sudo", "apt-get", "update"])
     except subprocess.CalledProcessError:
         print("[seeed-jetson-developer] apt-get update 失败，继续尝试安装...")
     except FileNotFoundError:
         pass
 
-    cmd = ["sudo", "apt-get", "install", "-y", *packages]
-    try:
-        subprocess.check_call(cmd)
+    if _apt_install(packages):
         return True
-    except subprocess.CalledProcessError:
-        print(f"[seeed-jetson-developer] 安装失败，请手动执行:\n  {' '.join(cmd)}")
+
+    failed = [
+        name
+        for name in packages
+        if not _apt_package_installed(name) and not _apt_install([name])
+    ]
+    if failed:
+        print(
+            "[seeed-jetson-developer] 安装失败，请手动执行:\n"
+            f"  sudo apt-get install -y {' '.join(failed)}"
+        )
         return False
-    except FileNotFoundError:
-        print("[seeed-jetson-developer] 找不到 apt-get，请手动安装系统依赖。")
-        return False
+    return True
 
 
 def ensure_dependencies(
@@ -418,8 +488,9 @@ def ensure_dependencies(
         if auto_install_system:
             if not install_system_packages(missing_sys):
                 sys.exit(1)
-            # Re-check after installation.
-            still_missing = check_system_packages(missing_sys)
+            # Re-check from scratch: installation drops names apt cannot
+            # resolve, and the cache is fresh after the apt-get update above.
+            still_missing = check_system_packages()
             if still_missing:
                 print(
                     "[seeed-jetson-developer] 以下系统依赖仍缺失: "
