@@ -39,6 +39,24 @@
 
 ### 修复
 
+- **fix(backup_restore): 执行页改为向导式，备份完成后一问即可打包 BSP**
+  - 执行页新增「总览 → 执行」向导栈与返回按钮，执行中自动展开日志区、显示阶段徽标与分阶段进度（备份/还原/打包/清理各自的准备、传输、校验、写盘步骤），结束或返回时复位进度条与徽标，不再跨任务残留。
+  - 备份成功后只弹一次「是否立即打包 mfi_*.tar.gz」：设备此时仍在 Recovery，打包只需几分钟；取消后仍可从列表行打包，不再重复弹窗导致误删镜像。
+  - 新增「编译内核后装配」勾选项（`--build-kernel`，与 `--minimal` 互斥——编译内核需要完整工具链）与「打包后清理中间产物」勾选项（`--clean-after`），两者分别透传到 `setup-workspace.sh` / `jetson-backup-restore.sh`。
+  - 列表行「打包 BSP」支持对历史备份集打包（按 `--source` 先同步镜像集）；`jetson-backup-restore.sh` 恢复为所有模式统一预检 NFS（打包也要起 initrd flash）。
+  - 新增 `tests/test_backup_page_actions.py` 覆盖勾选项透传、列表行路由、只弹一次打包询问、删除确认取消不删文件、缺内核时提示编译。
+
+- **fix(gui): 主题消息框在窄屏压缩宽度后仍按换行高度补正，长文本不再被裁**
+  - `_reposition()` 去掉按屏幕 85% 的高度裁剪，宽度超过屏幕 90% 时只压宽度并按换行重排高度；随后用 `heightForWidth(当前宽度)` 补正正文/详情标签的最小高度——QLabel 的 `sizeHint()` 按「一行一句」估算，压窄后折行变多时会把多出的行裁掉。横向居中改为不会因窗口比屏幕宽而左溢。
+  - 新增 `tests/test_theme_messagebox.py`：长文本高度随内容增长、超宽文本压宽后不丢字、informative 详情完整、断言本身能识别截断（人为压矮标签必须报错）。
+
+- **fix(apps): 安装对话框全部改用主题消息框，提示文案走 i18n**
+  - 原生 `QMessageBox`（按 AGENTS.md 禁用）替换为 `create_themed_message_box` / `ask_question_message`。
+  - 「最小化到后台」「仍在安装，关闭会终止」以及状态栏的后台/完成提示改为 `apps.dialog.bg.* / apps.dialog.close.* / apps.status.*` 双语 key；状态栏 emoji 走 `set_emoji_font_for_label` 保持彩色。
+
+- **fix(deps): 已有可用 X display 时不再把 xvfb 当必需依赖**
+  - 新增 `_has_usable_x_display()`：`DISPLAY` 为本地 `:N` 且 `/tmp/.X11-unix/XN` 可连接时视为可用，`_required_system_packages()` 不再要求安装 `xvfb`（xvfb 只是 `run_v2.py` 的无头兜底）。`tests/test_dependency_check.py` 覆盖有/无 display 两种情况。
+
 - **fix(flash): Linux 原生刷机前自动检查并安装宿主机依赖（含 sshpass）**
   - `flash.py` 新增 `ensure_linux_flash_host_deps()`：Linux 原生刷写路径在运行 `l4t_initrd_flash.sh` 前检查 `qemu-user-static / sshpass / abootimg / nfs-kernel-server / libxml2-utils / binutils`（与 WSL 刷机路径的 `FLASH_PACKAGES` 保持一致），缺失时自动 `sudo apt-get install -y` 补齐；安装失败则在日志中给出完整手动安装命令并中止刷机，避免刷到一半才因缺 sshpass 失败。
   - 非 apt 系发行版仅探测 `sshpass` 并给出警告，不阻断刷机。新增日志 i18n key（`flash.flasher.deps_missing / deps_install_failed / deps_warn_no_apt`，双语）。

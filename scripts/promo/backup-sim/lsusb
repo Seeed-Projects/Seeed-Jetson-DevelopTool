@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# =============================================================================
+# lsusb — SIMULATION fake for promo video
+#
+# Forwards the real lsusb output and appends a fake NVIDIA APX device
+# (0955:7323), so UI pre-checks like ``_device_in_recovery()`` and the
+# script's ``--wait-apx`` polling succeed without real hardware.
+#
+# Installed by enable.sh into <repo>/modules/.../scripts/bin/ and picked up
+# via PATH prefix. Never shipped. disable.sh removes it together with the
+# other sim scripts.
+#
+# Env:    LSUSB_REAL   real lsusb binary (enable.sh injects the path)
+#                      @REAL_LSUSB@ below is the default placeholder
+# =============================================================================
+REAL_LSUSB="${LSUSB_REAL:-@REAL_LSUSB@}"
+
+# `-d 0955:XXXX` (wait_apx polling): answer APX for known ids, else pass through
+if [ "${1:-}" = "-d" ]; then
+    id="${2:-}"
+    case "${id}" in
+        0955:7323|0955:7423|0955:7523|0955:7623|0955:7023)
+            echo "Bus 001 Device 042: ID ${id} NVIDIA Corp. APX"
+            exit 0
+            ;;
+    esac
+    exec "${REAL_LSUSB}" "$@"
+fi
+
+# plain `lsusb` (UI recovery pre-check): real output + appended fake APX line
+out="$("${REAL_LSUSB}" "$@" 2>&1)"
+rc=$?
+printf '%s\n' "${out}"
+if ! grep -qE '0955:7(323|423|523|623|023)' <<<"${out}"; then
+    echo "Bus 001 Device 042: ID 0955:7323 NVIDIA Corp. APX"
+fi
+exit "${rc}"
